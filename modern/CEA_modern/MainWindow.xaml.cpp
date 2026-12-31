@@ -52,6 +52,7 @@
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.Web.Http.h>
+#include <winrt/Windows.Web.Http.Headers.h>
 #include <winrt/Windows.Networking.Connectivity.h>
 
 #include <algorithm>
@@ -3301,6 +3302,8 @@ winrt::Windows::Foundation::IAsyncAction MainWindow::CheckForUpdates() {
   if (!offline) {
     try {
       winrt::Windows::Web::Http::HttpClient client;
+      // GitHub API rejects requests without a User-Agent.
+      client.DefaultRequestHeaders().UserAgent().TryParseAdd(L"CEA");
       auto response = co_await client.GetAsync(winrt::Windows::Foundation::Uri(
           L"https://api.github.com/repos/rskdenkai/cea/releases"));
       if (response.IsSuccessStatusCode()) {
