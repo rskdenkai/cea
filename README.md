@@ -63,7 +63,17 @@ On Windows PowerShell, use `./build.ps1 -Target Final`.
 ## Contributing
 
 Contributions are welcome via Pull Requests, including new translations and translation updates.
-To debug a translation, create `lang/` next to `CEA.exe` and put `xx-XX.json` files in it. Loose files override the embedded locales; the release bundle ships no `lang/` folder.
+
+To translate, open Settings → Advanced → Export Translation in the app, pick English (as a template) or another community-contributed language, then rename the file in `lang/` to the language you are translating and start translating.
+
+Also update the metadata in the language file:
+
+- `translator` — Translator (separate multiple names with commas)
+- `language` — Language (localized name)
+- `font` — UI font
+- `font-fallback` — Fallback font for Western text
+
+To debug a translation, put `xx-XX.json` in `lang/` folder, external files take precedence over embedded ones.
 
 ## License
 
