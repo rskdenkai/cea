@@ -237,6 +237,7 @@ struct MainWindow : MainWindowT<MainWindow> {
   void ShowMagicBoxDialog();
   void LoadState();
   void ApplyTheme();
+  void ApplyRtlLayout();
   void ApplyTexts();
   void SyncHotkeyControls();
   std::string BuildHotkeyFromControls();

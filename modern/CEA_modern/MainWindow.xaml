@@ -688,16 +688,19 @@
 
                         <TextBlock x:Name="AdvancedHeader" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" Text="Advanced" />
                         <Border Style="{StaticResource FluentCardStyle}">
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="BtnPrepareLocale" Grid.Column="0" Click="OnPrepareLocaleClick" Content="Prepare translation files" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
-                                <Button x:Name="BtnResetSettings" Grid.Column="1" Click="OnResetSettingsClick" Content="Reset settings" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
-                                <Button x:Name="BtnSystemFont" Grid.Column="2" Click="OnSystemFontClick" Content="System-managed font" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
-                            </Grid>
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="BtnPrepareLocale" Grid.Column="0" Click="OnPrepareLocaleClick" Content="Prepare translation files" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnResetSettings" Grid.Column="1" Click="OnResetSettingsClick" Content="Reset settings" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnSystemFont" Grid.Column="2" Click="OnSystemFontClick" Content="System-managed font" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                                <ComboBox x:Name="LayoutDirectionCombo" Header="Layout Direction" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnSettingsChanged" />
+                            </StackPanel>
                         </Border>
 
                     </StackPanel>
@@ -706,7 +709,7 @@
                         <Border Style="{StaticResource FluentCardStyle}" Padding="32,32,32,32"
                                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                             <StackPanel Spacing="18" Margin="0,24,0,0">
-                                <Image x:Name="AboutAppIcon" Width="80" Height="80" HorizontalAlignment="Center" Margin="0,8,0,8" />
+                                <Image x:Name="AboutAppIcon" Width="80" Height="80" HorizontalAlignment="Center" Margin="0,8,0,8" FlowDirection="LeftToRight" />
                                 <TextBlock x:Name="AboutAppNameText" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Text="Crazy Error Asseter" />
                                 <TextBlock x:Name="AboutIntroText" FontSize="13" Opacity="0.85" TextWrapping="Wrap" TextAlignment="Center" Margin="0,-6,0,-6" Text="" />
                                 <TextBlock x:Name="AboutVersionText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" HorizontalAlignment="Center" Text="" />

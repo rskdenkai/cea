@@ -1270,7 +1270,8 @@ bool ComboSortable(std::string const& name) {
       "DialogBodyIconKindCombo", "DialogTitleIconIndexCombo",
       "DialogBodyIconIndexCombo", "SpecialStopIconIndexCombo",
       "SpecialStopTitleIconIndexCombo", "SpecialStopCountCombo",
-      "UacSignCombo", "ToastPresetCombo", "DialogTemplateFormatCombo"};
+      "UacSignCombo", "ToastPresetCombo", "DialogTemplateFormatCombo",
+      "LayoutDirectionCombo"};
   for (auto const& item : exempt) if (name == item) return false;
   return true;
 }
@@ -1649,6 +1650,7 @@ void MainWindow::LoadState() {
   ApplyTheme();
   ApplyTexts();
   SyncControlsFromConfig();
+  ApplyRtlLayout();
   ApplyAnimationSettings();
   SetStatus(locale_.Format(cea::keys::kLogOsBranch,
       cea::OsDisplayName(CurrentOsVersion()),
@@ -1680,6 +1682,9 @@ void MainWindow::RebuildLanguageCombo() {
   for (std::size_t i = 0; i < codes.size(); ++i)
     language_codes_.push_back(codes[i]);
 
+  const cea::LayoutDirection dir = cea::ConfigLayoutDirection(config_);
+  const bool ui_rtl = dir == cea::kLayoutForceRtl ||
+      (dir == cea::kLayoutByLanguage && cea::IsRtlLanguage(config_.language));
   LanguageCombo().Items().Clear();
   for (std::size_t i = 0; i < language_codes_.size(); ++i) {
     ComboBoxItem item;
@@ -1687,6 +1692,10 @@ void MainWindow::RebuildLanguageCombo() {
     item.Content(box_value(ToHString(i == 0
         ? locale_.Get(cea::keys::kSettingsFollowSystem)
         : LanguageDisplayName(language_codes_[i], locale_root_))));
+    // Each language name is rendered in its own script direction.
+    const bool rtl = i == 0 ? ui_rtl : cea::IsRtlLanguage(language_codes_[i]);
+    item.FlowDirection(rtl ? FlowDirection::RightToLeft
+                           : FlowDirection::LeftToRight);
     LanguageCombo().Items().Append(item);
   }
   LanguageCombo().SelectedIndex(LanguageIndexFor(config_.language));
@@ -1734,6 +1743,14 @@ void MainWindow::ApplyTheme() {
   RootGrid().RequestedTheme(theme);
   g_titlebar_mode = config_.dark_mode;
   ApplyTitlebarTheme(AppWindowHandle(), g_titlebar_mode);
+}
+
+void MainWindow::ApplyRtlLayout() {
+  const cea::LayoutDirection dir = cea::ConfigLayoutDirection(config_);
+  const bool rtl = dir == cea::kLayoutForceRtl ||
+      (dir == cea::kLayoutByLanguage && cea::IsRtlLanguage(config_.language));
+  RootGrid().FlowDirection(rtl ? FlowDirection::RightToLeft
+                               : FlowDirection::LeftToRight);
 }
 
 void MainWindow::ApplyTexts() {
@@ -1944,6 +1961,8 @@ void MainWindow::ApplyTexts() {
   BtnSystemFont().Content(box_value(ToHString(locale_.Get(
       config_.system_font ? cea::keys::kSettingsAdvancedSystemFontOff
                           : cea::keys::kSettingsAdvancedSystemFont))));
+  LayoutDirectionCombo().Header(box_value(
+      ToHString(locale_.Get(cea::keys::kSettingsLayoutDirection))));
   if (NameHintPanel().Visibility() == Visibility::Visible)
     ShowNameHint(name_hint_desktop_);
   else name_hint_desktop_ = false;
@@ -1991,6 +2010,10 @@ void MainWindow::ApplyTexts() {
   FillCombo(CloseActionCombo(), LocalizedItems(locale_, {
       cea::keys::kSettingsCloseActionExit,
       cea::keys::kSettingsCloseActionTray}));
+  FillCombo(LayoutDirectionCombo(), LocalizedItems(locale_, {
+      cea::keys::kSettingsLayoutByLanguage,
+      cea::keys::kSettingsLayoutForceLtr,
+      cea::keys::kSettingsLayoutForceRtl}));
   FillCombo(ToastKind1Combo(), LocalizedItems(locale_, {
       cea::keys::kWindowToastKindNone, cea::keys::kWindowToastKindInline,
       cea::keys::kWindowToastKindHero, cea::keys::kWindowToastKindCircle,
@@ -2116,6 +2139,9 @@ void MainWindow::ApplyTexts() {
   AboutContributorsHeader().Visibility(
       AboutContributorsList().Children().Size() > 0
           ? Visibility::Visible : Visibility::Collapsed);
+  // Every language/config refresh must settle the flow direction immediately;
+  // otherwise a queued SelectionChanged restores it only seconds later.
+  ApplyRtlLayout();
   suppress_events_ = false;
 }
 
@@ -2136,6 +2162,8 @@ void MainWindow::FillCreditPanel(StackPanel const& panel,
     row.Spacing(10);
 
     Ellipse avatar;
+    // FlowDirection mirrors image brushes; portraits must keep their pixels.
+    avatar.FlowDirection(FlowDirection::LeftToRight);
     avatar.Width(44);
     avatar.Height(44);
     avatar.VerticalAlignment(VerticalAlignment::Center);
@@ -2237,6 +2265,8 @@ void MainWindow::SyncControlsFromConfig() {
   OutputDirBox().Text(ToHString(config_.output_dir));
   ConfirmExitCheck().IsChecked(config_.confirm_exit);
   ExperimentalSortCheck().IsChecked(config_.experimental_file_sort);
+  LayoutDirectionCombo().SelectedIndex(
+      static_cast<int>(cea::ConfigLayoutDirection(config_)));
   CustomNameCheck().IsChecked(config_.custom_file_name);
   FileNamePatternBox().Text(ToHString(config_.file_name_pattern));
   DesktopNamePatternBox().Text(ToHString(config_.desktop_name_pattern));
@@ -2411,6 +2441,11 @@ void MainWindow::ReadControlsToConfig() {
   config_.confirm_exit = ConfirmExitCheck().IsChecked().GetBoolean();
   config_.experimental_file_sort =
       ExperimentalSortCheck().IsChecked().GetBoolean();
+  if (LayoutDirectionCombo().Items().Size() == 3) {
+    const int direction = LayoutDirectionCombo().SelectedIndex();
+    config_.force_ltr = direction == cea::kLayoutForceLtr;
+    config_.force_rtl = direction == cea::kLayoutForceRtl;
+  }
   config_.custom_file_name = CustomNameCheck().IsChecked().GetBoolean();
   config_.file_name_pattern = FromHString(FileNamePatternBox().Text());
   config_.desktop_name_pattern = FromHString(DesktopNamePatternBox().Text());
@@ -2611,6 +2646,7 @@ void MainWindow::OnSettingsChanged(
     winrt::Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
   if (initializing_ || suppress_events_) return;
   ReadControlsToConfig();
+  ApplyRtlLayout();
   cea::ApplyOutputPolicy(config_);
   ApplyCustomNameVisibility();
   ApplyAnimationSettings();
@@ -5063,6 +5099,7 @@ void MainWindow::OnLanguageChanged(
   ApplyUiFont();
   ApplyTexts();
   SyncControlsFromConfig();
+  ApplyRtlLayout();
   SetStatus(locale_.Get(cea::keys::kLogReady));
 }
 

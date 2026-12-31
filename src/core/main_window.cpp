@@ -5,6 +5,7 @@
 #include "aumid_registry.h"
 #include "capture_naming.h"
 #include "credit_list.h"
+#include "diag_log.h"
 #include "dialog_api_win.h"
 #include "dialog_custom_win.h"
 #include "special_dialog_win.h"
@@ -100,7 +101,7 @@ enum {
   kIdEditFileNameUnfocused,
   kIdBtnPrepareLocale = 1240, kIdBtnResetSettings,
   kIdToggleConfirmExit = 1243, kIdComboCloseAction = 1244,
-  kIdToggleDesktopTextShadow = 1250
+  kIdToggleDesktopTextShadow = 1250, kIdComboLayoutDirection
 };
 
 enum { kPageHome = 0, kPageDialog, kPageToast, kPageBalloon,
@@ -131,6 +132,11 @@ bool g_native_controls = true;
 bool g_delay_placeholder = false, g_icon_placeholder = false;
 bool g_toast_capable = false, g_hotkey_registered = false;
 bool g_tray_added = false;
+bool g_rtl = false;
+const unsigned int kMsgLayoutRestart = WM_APP + 7;
+const unsigned int kMsgComboRows = WM_APP + 8;
+std::string g_layout_restart_focus;
+std::string g_startup_focus;
 std::wstring g_status;
 std::map<int, bool> g_toggles;
 std::map<int, HWND> g_controls;
@@ -171,15 +177,150 @@ void WindowSize(int* w, int* h) {
   *w = g_classic ? kClassicW * g_scale / 100 : S(1120);
   *h = g_classic ? kClassicH * g_scale / 100 : S(760);
 }
+// The Win32 layout is table driven, so scaling the whole geometry keeps every
+// card, field and navigation row proportional on small displays.
+int Win32ScreenFitPercent(){
+  int w=0,h=0; WindowSize(&w,&h);
+  RECT frame={0,0,w,h};
+  const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|
+                    WS_VSCROLL;
+  if(!::AdjustWindowRectEx(&frame,style,FALSE,0))return 100;
+  RECT area={0,0,0,0};
+  if(!::SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0))return 100;
+  const int avail_w=area.right-area.left-S(16);
+  const int avail_h=area.bottom-area.top-S(16);
+  const int need_w=frame.right-frame.left, need_h=frame.bottom-frame.top;
+  if(avail_w<=0||avail_h<=0||need_w<=0||need_h<=0)return 100;
+  if(need_w<=avail_w&&need_h<=avail_h)return 100;
+  int fit=avail_w*100/need_w;
+  const int fit_h=avail_h*100/need_h;
+  if(fit_h<fit)fit=fit_h;
+  // Below this the UI font gets too small to read.
+  if(fit<75)fit=75;
+  return fit;
+}
 std::wstring T(const char* key) {
   return Utf8ToWide(g_self ? g_self->locale()->Get(key) : std::string());
 }
 const wchar_t* W(const std::wstring& s) { return s.c_str(); }
 
+void NotifyStyleChange(HWND h,int index,DWORD before,DWORD after);
 void Rebuild(int w, int h);
 void RebuildCurrent();
 void SyncControls();
 void LayoutControls();
+UINT TextFlags(UINT f,bool rtl){
+  if(!rtl)return f;
+  UINT out=f|DT_RTLREADING;
+  if(out&DT_LEFT){out&=~DT_LEFT;out|=DT_RIGHT;}
+  return out;
+}
+UINT RtlFlags(UINT f){return TextFlags(f,g_rtl);}
+// WS_EX_RIGHT cancels RTL reading on BUTTON/EDIT classes; the mirrored layout
+// plus WS_EX_RTLREADING is what makes native captions right-aligned.
+// LAYOUTRTL mirrors the control's DC; combined with owner-drawn entries it
+// flips glyphs twice and leaves ClearType fringes. Alignment styles and
+// RTLREADING are enough for the whole UI.
+DWORD RtlControlExStyle(const wchar_t* cls){
+  (void)cls;
+  return g_rtl?WS_EX_RTLREADING:0;
+}
+// Push-button captions stay centred in both directions; check boxes use
+// BS_LEFT, which WS_EX_LAYOUTRTL mirrors to the physical right edge.
+// Edit keeps ES_LEFT and is mirrored by the ex style.
+DWORD RtlControlStyle(DWORD st,const wchar_t* cls){
+  if(::lstrcmpW(cls,L"Button")==0){
+    const DWORD low=st&0xF;
+    const bool toggle=low==BS_AUTOCHECKBOX||low==BS_AUTO3STATE||
+                      low==BS_AUTORADIOBUTTON||low==BS_OWNERDRAW;
+    st&=~0x300;
+    st&=~BS_LEFTTEXT;
+    if(!toggle)return st;  // Push-button captions stay centred.
+    if(!g_rtl){st|=BS_LEFT;return st;}
+    st|=BS_RIGHT;
+    // Native check boxes need LEFTTEXT to put the box on the trailing edge;
+    // owner-drawn ones place it in DrawButtonItem.
+    if(low!=BS_OWNERDRAW)st|=BS_LEFTTEXT;
+  } else if(::lstrcmpW(cls,L"Edit")==0){
+    st&=~(ES_CENTER|ES_RIGHT);
+    if(g_rtl)st|=ES_RIGHT;
+  }
+  return st;
+}
+bool IsCombo(HWND h){
+  wchar_t cls[32]={0};
+  return h&&::GetClassNameW(h,cls,32)>0&&::lstrcmpW(cls,L"ComboBox")==0;
+}
+bool ComboOwnerDrawn(HWND h){
+  return h&&(static_cast<DWORD>(::GetWindowLongW(h,GWL_STYLE))&
+             CBS_OWNERDRAWFIXED)!=0;
+}
+// The owner-draw flag is fixed at creation (USER32 caches it); only the item
+// height needs syncing. Changing styles during a paint causes visible flicker.
+void UpdateComboDrawStyles(){
+  for(std::map<int,HWND>::const_iterator it=g_controls.begin();
+      it!=g_controls.end();++it){
+    HWND h=it->second;
+    if(!IsCombo(h)||!ComboOwnerDrawn(h))continue;
+    ::SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),S(26));
+  }
+}
+// USER32 pairs the drop-down window height with its row height while opening
+// the list (about 5.6 rows), so WM_MEASUREITEM alone cannot show all entries.
+// Once the list is visible, shrinking just the row height makes the same window
+// hold the full list without touching USER32's window geometry.
+void CompactComboRows(HWND list){
+  if(!list)return;
+  wchar_t cls[32]={0};
+  if(::GetClassNameW(list,cls,32)<=0||::lstrcmpW(cls,L"ComboLBox")!=0)return;
+  const int want=S(20);
+  if(static_cast<int>(::SendMessageW(list,LB_GETITEMHEIGHT,0,0))<=want)return;
+  ::SendMessageW(list,LB_SETITEMHEIGHT,0,want);
+  ::RedrawWindow(list,0,0,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
+}
+void NotifyStyleChange(HWND h,int index,DWORD before,DWORD after){
+  if(before==after)return;
+  STYLESTRUCT ss={before,after};
+  ::SendMessageW(h,WM_STYLECHANGED,static_cast<WPARAM>(index),
+                 reinterpret_cast<LPARAM>(&ss));
+  ::RedrawWindow(h,0,0,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
+}
+void ApplyNativeRtlStyles(){
+  const DWORD clear=WS_EX_LAYOUTRTL|WS_EX_RIGHT|WS_EX_RTLREADING|
+                    0x4000;  // WS_EX_LEFTSCROLLBAR
+  for(std::map<int,HWND>::const_iterator it=g_controls.begin();
+      it!=g_controls.end();++it){
+    HWND h=it->second; if(!h)continue;
+    wchar_t cls[32]={0};
+    if(::GetClassNameW(h,cls,32)<=0)continue;
+    DWORD ex=static_cast<DWORD>(::GetWindowLongW(h,GWL_EXSTYLE));
+    const DWORD want=(ex&~clear)|RtlControlExStyle(cls);
+    if(want!=ex){
+      ::SetWindowLongW(h,GWL_EXSTYLE,static_cast<LONG>(want));
+      NotifyStyleChange(h,GWL_EXSTYLE,ex,want);
+    }
+    DWORD st=static_cast<DWORD>(::GetWindowLongW(h,GWL_STYLE));
+    const DWORD want_st=RtlControlStyle(st,cls);
+    if(want_st!=st){
+      ::SetWindowLongW(h,GWL_STYLE,static_cast<LONG>(want_st));
+      NotifyStyleChange(h,GWL_STYLE,st,want_st);
+    }
+  }
+  UpdateComboDrawStyles();
+}
+void UpdateRtlState(){
+  const AppConfig* c=g_self&&g_self->config()?g_self->config():0;
+  const LayoutDirection dir=c?ConfigLayoutDirection(*c):kLayoutByLanguage;
+  const bool rtl=c&&(dir==kLayoutForceRtl||
+      (dir==kLayoutByLanguage&&IsRtlLanguage(c->language)));
+  if(rtl==g_rtl)return;
+  const bool runtime=g_hwnd!=0;
+  g_rtl=rtl;
+  ApplyNativeRtlStyles();
+  // Native controls cache their reading order at creation; a fresh process
+  // is the only way to switch direction without leftovers.
+  if(runtime)::PostMessageW(g_hwnd,kMsgLayoutRestart,0,0);
+}
 int TextWidth(HDC dc,const std::wstring& text,HFONT font);
 int NameHintBoxHeight(int id);
 void InvalidateNameHint();
@@ -348,11 +489,30 @@ void RebuildUiFonts() {
   }
 }
 void DrawTxt(HDC dc, const std::wstring& text, RECT r, COLORREF color,
-             HFONT font, UINT flags) {
+             HFONT font, UINT flags, bool preserve_box = false, int dir = -1) {
+  const bool rtl=dir<0?g_rtl:(dir!=0);
   HFONT old = reinterpret_cast<HFONT>(::SelectObject(dc, font));
   ::SetTextColor(dc, color);
   ::SetBkMode(dc, TRANSPARENT);
-  ::DrawTextW(dc, text.c_str(), -1, &r, flags);
+  UINT out=flags;
+  if(rtl){
+    // GDI only shapes complex scripts when DT_RTLREADING keeps the DT_LEFT
+    // anchor. DT_RIGHT makes it emit isolated, LTR-ordered Arabic glyphs (or
+    // nothing at all on a 32bpp DIB), so anchor the box at the trailing edge
+    // instead of flipping the alignment bit.
+    out=(out|DT_RTLREADING)&~DT_RIGHT;
+    if(!(out&(DT_LEFT|DT_CENTER)))out|=DT_LEFT;
+    if(!preserve_box&&!(out&DT_CENTER)&&(flags&DT_SINGLELINE)){
+      const UINT measure=out&~(DT_END_ELLIPSIS|DT_PATH_ELLIPSIS|
+                               DT_WORD_ELLIPSIS);
+      RECT probe=r;
+      ::DrawTextW(dc,text.c_str(),-1,&probe,
+                  measure|DT_CALCRECT|DT_NOPREFIX);
+      const int w=probe.right-probe.left;
+      if(w>0&&w+2<r.right-r.left)r.left=r.right-w-2;
+    }
+  }
+  ::DrawTextW(dc, text.c_str(), -1, &r, out);
   ::SelectObject(dc, old);
 }
 void FillRound(HDC dc, const RECT& r, int radius, COLORREF fill, COLORREF line) {
@@ -688,6 +848,19 @@ struct Layout {
   std::vector<NavSpec> nav;
 };
 Layout g_layout;
+void MirrorLayout(Layout& L){
+  if(!g_rtl)return;
+  const int cw=L.cw, frame=L.content_w;
+  for(std::size_t i=0;i<L.cards.size();++i)L.cards[i].x=frame-L.cards[i].x-L.cards[i].w;
+  for(std::size_t i=0;i<L.labels.size();++i)L.labels[i].x=frame-L.labels[i].x-L.labels[i].w;
+  for(std::size_t i=0;i<L.controls.size();++i)L.controls[i].x=frame-L.controls[i].x-L.controls[i].w;
+  for(std::size_t i=0;i<L.glyphs.size();++i)L.glyphs[i].x=frame-L.glyphs[i].x-L.glyphs[i].size;
+  for(std::size_t i=0;i<L.nav.size();++i){
+    const int left=L.nav[i].r.left,right=L.nav[i].r.right;
+    L.nav[i].r.left=cw-right; L.nav[i].r.right=cw-left;
+  }
+  L.content_x=cw-L.content_x-frame;
+}
 
 void AddCard(Layout& L,int p,int x,int y,int w,int h){L.cards.push_back(Card(p,x,y,w,h));}
 void AddLabel(Layout& L,int p,int x,int y,int w,int h,const char* k,int px,
@@ -1242,7 +1415,12 @@ void BuildSettings(Layout& L) {
     {kIdBtnPrepareLocale,keys::kSettingsAdvancedPrepareLocale,false},
     {kIdBtnResetSettings,keys::kSettingsAdvancedReset,false}};
   const int adv_actions_h=AddActionRow(L,p,in,y+S(52),full,adv_actions,2);
-  AddCard(L,p,0,y,L.content_w,S(52)+adv_actions_h+S(12));
+  const int dir_y=y+S(52)+adv_actions_h+S(8);
+  AddField(L,p,kIdComboLayoutDirection,kCombo,in,dir_y,full,S(28),
+           keys::kSettingsLayoutDirection);
+  AddLabel(L,p,in,dir_y+S(56),full,S(20),keys::kSettingsLayoutHint,12,
+           false,true);
+  AddCard(L,p,0,y,L.content_w,S(52)+adv_actions_h+S(96));
 }
 // The About card is painted by hand; mirror Paint()'s y-step to size the card and let virtual_h scroll.
 int AboutContentHeight(){
@@ -1337,6 +1515,7 @@ void BuildLayout(int cw,int ch) {
       max_h=L.labels[i].y+L.labels[i].h;
   L.virtual_h=max_h+S(24);
   if(g_page==kPageAbout&&L.virtual_h<L.content_h)L.virtual_h=L.content_h;
+  MirrorLayout(L);
 }
 
 HWND Ctl(int id){std::map<int,HWND>::const_iterator it=g_controls.find(id);return it==g_controls.end()?0:it->second;}
@@ -1631,6 +1810,10 @@ void FillCombos(){
   AddItem(kIdComboTemplateFormat,T(keys::kDialogTemplateVbs));
   Reset(kIdComboLanguage);
   for(std::size_t i=0;i<g_language_codes.size();++i)AddItem(kIdComboLanguage,LanguageLabel(g_language_codes[i]));
+  Reset(kIdComboLayoutDirection);
+  AddItem(kIdComboLayoutDirection,T(keys::kSettingsLayoutByLanguage));
+  AddItem(kIdComboLayoutDirection,T(keys::kSettingsLayoutForceLtr));
+  AddItem(kIdComboLayoutDirection,T(keys::kSettingsLayoutForceRtl));
   Reset(kIdComboCloseAction);
   AddItem(kIdComboCloseAction,T(keys::kSettingsCloseActionExit));
   AddItem(kIdComboCloseAction,T(keys::kSettingsCloseActionTray));
@@ -1885,6 +2068,7 @@ void SyncControls(){
   SetSel(kIdComboLanguage,li);
   SetChecked(kIdToggleShowLog,c.show_log);
   SetChecked(kIdToggleConfirmExit,c.confirm_exit);
+  SetSel(kIdComboLayoutDirection,static_cast<int>(ConfigLayoutDirection(c)));
   SetSel(kIdComboCloseAction,c.close_action=="exit"?0:1);
   SetChecked(kIdToggleHotkey,c.capture_mode=="hotkey");
   const WindowShotOptions& o=c.window_shot;
@@ -2004,6 +2188,9 @@ void ReadControls(AppConfig* c){
   else c->language="auto";
   c->show_log=Checked(kIdToggleShowLog);
   c->confirm_exit=Checked(kIdToggleConfirmExit);
+  const int ld=SelOf(kIdComboLayoutDirection);
+  c->force_ltr=ld==kLayoutForceLtr;
+  c->force_rtl=ld==kLayoutForceRtl;
   const int ca=SelOf(kIdComboCloseAction);
   if(ca>=0)c->close_action=ca==0?"exit":"tray";
   c->capture_mode=Checked(kIdToggleHotkey)?"hotkey":"offline";
@@ -2479,6 +2666,7 @@ void HandleButton(int id){
       g_template_format=0; g_name_hint_target=0;
       ::KillTimer(g_hwnd,kNameHintTimer);
       FillCombos(); SyncControls(); ApplyControlLabels(); ApplyHotkey();
+      RebuildCurrent();
       sink->OnConfigEdited();
       g_self->SetStatus(g_self->locale()->Get(keys::kLogSettingsReset));
       break;}
@@ -2578,16 +2766,31 @@ void DrawButtonItem(DRAWITEMSTRUCT* item){
     const int side=S(13);
     const int mid=item->rcItem.top+
         (item->rcItem.bottom-item->rcItem.top-side)/2;
-    RECT box={item->rcItem.left,mid,item->rcItem.left+side,mid+side};
+    RECT box=g_rtl
+        ?RECT{item->rcItem.right-side,mid,item->rcItem.right,mid+side}
+        :RECT{item->rcItem.left,mid,item->rcItem.left+side,mid+side};
     DrawNativeCheckBox(dc,box,checked,disabled);
-    RECT text={box.right+S(6),item->rcItem.top,
-               item->rcItem.right,item->rcItem.bottom};
+    RECT text=g_rtl
+        ?RECT{item->rcItem.left,item->rcItem.top,
+              box.left-S(6),item->rcItem.bottom}
+        :RECT{box.right+S(6),item->rcItem.top,
+              item->rcItem.right,item->rcItem.bottom};
     DrawTxt(dc,label,text,disabled?t.muted:t.text,g_fonts.ui,
             DT_LEFT|DT_VCENTER|DT_SINGLELINE);
     return;
   }
   DrawTxt(dc,label,item->rcItem,primary?t.accent_text:t.text,g_fonts.ui,
           DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+}
+// A language entry keeps its own script direction even when the UI is LTR;
+// other lists follow the current layout direction.
+bool ComboItemRtl(HWND combo,int index){
+  if(combo==Ctl(kIdComboLanguage)&&index>=0&&
+     index<static_cast<int>(g_language_codes.size())){
+    const std::string& code=g_language_codes[static_cast<std::size_t>(index)];
+    return code.empty()?g_rtl:IsRtlLanguage(code);
+  }
+  return g_rtl;
 }
 void DrawComboItem(DRAWITEMSTRUCT* item){
   const Theme t=Palette();
@@ -2599,10 +2802,13 @@ void DrawComboItem(DRAWITEMSTRUCT* item){
   RECT r=item->rcItem; r.left+=S(8); r.right-=S(8);
   const bool font_auto=item->hwndItem==Ctl(kIdComboBalloonDuration)&&
                        item->itemID==0;
-  DrawTxt(item->hDC,label,r,font_auto?t.muted:t.text,
+  const bool rtl=ComboItemRtl(item->hwndItem,item->itemID);
+  const COLORREF fg=selected&&g_classic?
+      ::GetSysColor(COLOR_HIGHLIGHTTEXT):(font_auto?t.muted:t.text);
+  DrawTxt(item->hDC,label,r,fg,
           font_auto?g_fonts.italic:g_fonts.ui,
-          DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-  if(edit_area){
+          DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS,false,rtl?1:0);
+  if(edit_area&&!g_native_controls){
     HPEN pen=::CreatePen(PS_SOLID,1,t.edit_line);
     HPEN op=reinterpret_cast<HPEN>(::SelectObject(item->hDC,pen));
     HBRUSH ob=reinterpret_cast<HBRUSH>(::SelectObject(item->hDC,::GetStockObject(NULL_BRUSH)));
@@ -2687,12 +2893,14 @@ void DrawMarqueeText(HDC dc,const RECT& r,const std::wstring& text,
   const int off=MarqueeOffset(w-box);
   const int saved=::SaveDC(dc);
   ::IntersectClipRect(dc,r.left,r.top,r.right,r.bottom);
-  RECT a={r.left-off,r.top,r.left-off+w+S(4),r.bottom};
-  DrawTxt(dc,text,a,color,font,flags);
+  RECT a=g_rtl?RECT{r.right-w-S(4)+off,r.top,r.right+off,r.bottom}
+              :RECT{r.left-off,r.top,r.left-off+w+S(4),r.bottom};
+  DrawTxt(dc,text,a,color,font,flags,true);
   ::RestoreDC(dc,saved);
 }
 RECT NavLabelRect(const NavSpec& n){
-  RECT r={n.r.left+S(46),n.r.top,n.r.right-S(6),n.r.bottom};
+  RECT r=g_rtl?RECT{n.r.left+S(6),n.r.top,n.r.right-S(46),n.r.bottom}
+              :RECT{n.r.left+S(46),n.r.top,n.r.right-S(6),n.r.bottom};
   return r;
 }
 bool NeedMarquee(){
@@ -2747,9 +2955,11 @@ void Paint(HDC target,int cw,int ch){
   HBITMAP ob=reinterpret_cast<HBITMAP>(::SelectObject(dc,bmp));
   const Theme t=Palette(); const Layout& L=g_layout;
   RECT all={0,0,cw,ch}; FillRect2(dc,all,t.bg);
-  RECT nav_rect={0,0,L.content_x-S(kPad)/2,ch-StatusHeight()};
+  RECT nav_rect=g_rtl
+      ?RECT{L.content_x+L.content_w+S(kPad)/2,0,cw,ch-StatusHeight()}
+      :RECT{0,0,L.content_x-S(kPad)/2,ch-StatusHeight()};
   FillRect2(dc,nav_rect,t.nav);
-  if(g_classic)::DrawEdge(dc,&nav_rect,EDGE_ETCHED,BF_RIGHT);
+  if(g_classic)::DrawEdge(dc,&nav_rect,EDGE_ETCHED,g_rtl?BF_LEFT:BF_RIGHT);
   for(std::size_t i=0;i<L.nav.size();++i){
     const NavSpec& n=L.nav[i];
     const bool sel=n.page==g_page, hover=static_cast<int>(i)==g_hover_nav;
@@ -2760,12 +2970,16 @@ void Paint(HDC target,int cw,int ch){
     } else {
       if(sel||hover){RECT box=n.r;box.left+=S(4);box.right-=S(4);
         FillRound(dc,box,6,sel?t.nav_sel:t.nav_hover,sel?t.nav_sel:t.nav_hover);}
-      if(sel){RECT bar={n.r.left+S(4),n.r.top+S(8),n.r.left+S(7),n.r.bottom-S(8)};
+      if(sel){RECT bar=g_rtl
+          ?RECT{n.r.right-S(7),n.r.top+S(8),n.r.right-S(4),n.r.bottom-S(8)}
+          :RECT{n.r.left+S(4),n.r.top+S(8),n.r.left+S(7),n.r.bottom-S(8)};
         FillRect2(dc,bar,t.accent);}
     }
     const int nav_icon=g_classic?S(20):S(17);
     const int nav_inset=(S(20)-nav_icon)/2;
-    DrawGlyph(dc,n.r.left+S(16)+nav_inset,n.r.top+S(12)+nav_inset,nav_icon,n.glyph,
+    const int gx=g_rtl?n.r.right-S(16)-nav_inset-nav_icon
+                      :n.r.left+S(16)+nav_inset;
+    DrawGlyph(dc,gx,n.r.top+S(12)+nav_inset,nav_icon,n.glyph,
               sel?(g_classic?::GetSysColor(COLOR_HIGHLIGHTTEXT):t.accent)
                  :(g_classic?t.accent:t.muted));
     DrawMarqueeText(dc,NavLabelRect(n),T(n.key),
@@ -2848,27 +3062,39 @@ void Paint(HDC target,int cw,int ch){
           const std::size_t e=static_cast<std::size_t>(r*2+c);
           if(e>=list.size())break;
           const CreditEntry& en=list[e];
-          const int x0=ox+S(40)+c*(col_w+col_gap);
-          const int tx=x0+text_off;
+          const int x0=g_rtl
+              ?ox+L.content_w-S(40)-col_w-c*(col_w+col_gap)
+              :ox+S(40)+c*(col_w+col_gap);
+          const int avatar_x=g_rtl?x0+col_w-S(34):x0;
+          const int text_left=g_rtl?x0:x0+text_off;
+          const int text_right=g_rtl?avatar_x-S(10):x0+col_w;
           const unsigned int avatar_id=AvatarAssetId(en.avatar);
           const int ay=y+(S(80)-S(34))/2;
-          if(!avatar_id||!DrawRgba(dc,x0,ay,S(34),avatar_id,true))
-            DrawGlyph(dc,x0,ay,S(34),kIconAbout,t.accent);
-          RECT un={tx,y,x0+col_w,y+S(22)};
+          if(!avatar_id||!DrawRgba(dc,avatar_x,ay,S(34),avatar_id,true))
+            DrawGlyph(dc,avatar_x,ay,S(34),kIconAbout,t.accent);
+          RECT un={text_left,y,text_right,y+S(22)};
           DrawMarqueeText(dc,un,Utf8ToWide(CreditDisplayName(en,lang)),t.text,
                   g_fonts.bold,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
-          RECT desc={tx,y+S(24),x0+col_w,y+S(46)};
+          RECT desc={text_left,y+S(24),text_right,y+S(46)};
           DrawMarqueeText(dc,desc,Utf8ToWide(CreditDisplayContent(en,lang)),t.muted,
                   g_fonts.small,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
-          int lx=tx; const int ly=y+S(46);
+          int lx=g_rtl?text_right:text_left; const int ly=y+S(46);
           const int link_gap=S(6), sep_w=S(8);
           for(std::size_t k=0;k<en.url_names.size()&&k<en.url_links.size();++k){
             if(k>0){
-              lx+=link_gap;
-              RECT sep={lx,ly,lx+sep_w,ly+S(20)};
-              DrawTxt(dc,L"|",sep,t.muted,g_fonts.small,
-                      DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-              lx+=sep_w+link_gap;
+              if(g_rtl){
+                lx-=link_gap;
+                RECT sep={lx-sep_w,ly,lx,ly+S(20)};
+                DrawTxt(dc,L"|",sep,t.muted,g_fonts.small,
+                        DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+                lx-=sep_w+link_gap;
+              } else {
+                lx+=link_gap;
+                RECT sep={lx,ly,lx+sep_w,ly+S(20)};
+                DrawTxt(dc,L"|",sep,t.muted,g_fonts.small,
+                        DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+                lx+=sep_w+link_gap;
+              }
             }
             const std::wstring label=Utf8ToWide(en.url_names[k]);
             HFONT old=reinterpret_cast<HFONT>(::SelectObject(dc,g_fonts.small));
@@ -2876,7 +3102,8 @@ void Paint(HDC target,int cw,int ch){
             ::GetTextExtentPoint32W(dc,label.c_str(),static_cast<int>(label.size()),&sz);
             ::SelectObject(dc,old);
             const int w=sz.cx;
-            RECT lr={lx,ly,lx+w,ly+S(20)};
+            RECT lr=g_rtl?RECT{lx-w,ly,lx,ly+S(20)}
+                         :RECT{lx,ly,lx+w,ly+S(20)};
             DrawTxt(dc,label,lr,t.accent,g_fonts.small,
                     DT_LEFT|DT_VCENTER|DT_SINGLELINE);
             // Only fully visible links may be clickable.
@@ -2884,7 +3111,7 @@ void Paint(HDC target,int cw,int ch){
                lr.left>=L.content_x&&lr.right<=L.content_x+L.content_w){
               LinkRect link; link.r=lr; link.url=en.url_links[k]; g_links.push_back(link);
             }
-            lx+=w;
+            lx+=g_rtl?-w:w;
           }
         }
         y+=S(80);
@@ -3102,6 +3329,9 @@ void LayoutControls(){
   ::SendMessageW(g_hwnd,WM_SETREDRAW,TRUE,0);
   PlaceFrameOverlay();
 }
+HWND g_scrollbar=0;
+// A standard WS_VSCROLL bar always sits on the right; RTL uses a child
+// SCROLLBAR control on the left instead and hides the standard one.
 void UpdateScrollBar(){
   if(!g_hwnd||!g_native_controls)return;
   SCROLLINFO si; ZeroMemory(&si,sizeof(si));
@@ -3111,7 +3341,24 @@ void UpdateScrollBar(){
   si.nMax=g_layout.virtual_h>0?g_layout.virtual_h-1:0;
   si.nPage=static_cast<UINT>(g_layout.content_h);
   si.nPos=g_scroll;
-  ::SetScrollInfo(g_hwnd,SB_VERT,&si,TRUE);
+  if(!g_rtl){
+    if(g_scrollbar){::DestroyWindow(g_scrollbar);g_scrollbar=0;}
+    ::SetScrollInfo(g_hwnd,SB_VERT,&si,TRUE);
+    return;
+  }
+  RECT rc; ZeroMemory(&rc,sizeof(rc));
+  ::GetClientRect(g_hwnd,&rc);
+  const int w=::GetSystemMetrics(SM_CXVSCROLL);
+  if(!g_scrollbar)
+    g_scrollbar=::CreateWindowExW(0,L"ScrollBar",L"",
+        WS_CHILD|WS_VISIBLE|SBS_VERT,0,0,w,rc.bottom,g_hwnd,
+        reinterpret_cast<HMENU>(9001),::GetModuleHandleW(0),0);
+  if(!g_scrollbar)return;
+  ::SetWindowPos(g_scrollbar,0,0,0,w,rc.bottom,
+      SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+  ::SetScrollInfo(g_hwnd,SB_VERT,&si,FALSE);
+  ::ShowScrollBar(g_hwnd,SB_VERT,FALSE);
+  ::SetScrollInfo(g_scrollbar,SB_CTL,&si,TRUE);
 }
 LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam);
 bool g_wheel_dispatch=false;
@@ -3142,8 +3389,10 @@ void CreateLayoutControls(){
         if(c.flags==2)style|=ES_READONLY; break;
       case kCombo:
         cls=L"ComboBox";
-        style|=CBS_DROPDOWNLIST|CBS_HASSTRINGS;
-        if(!g_native_controls)style|=CBS_OWNERDRAWFIXED; break;
+        // USER32 caches the owner-draw flag at creation; SetWindowLong later
+        // never makes it send WM_DRAWITEM. Every combo uses the same painter
+        // so the drop-down list matches across the whole window.
+        style|=CBS_DROPDOWNLIST|CBS_HASSTRINGS|CBS_OWNERDRAWFIXED; break;
       default:
         if(c.kind==kToggle&&g_native_controls&&!g_classic)
           style|=BS_OWNERDRAW;
@@ -3152,7 +3401,12 @@ void CreateLayoutControls(){
         else style|=BS_OWNERDRAW;
         break;
     }
-    HWND child=::CreateWindowExW(0,cls,L"",style,0,0,S(10),S(10),g_hwnd,
+    // USER32 fixes the drop-down list height at creation time; a short initial
+    // height truncates long lists to a few rows on the compact classic window.
+    const int initial_h=c.kind==kCombo?S(28)+S(26)*12:S(10);
+    HWND child=::CreateWindowExW(RtlControlExStyle(cls),cls,L"",
+        RtlControlStyle(style,cls),
+        0,0,S(10),initial_h,g_hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(c.id)),::GetModuleHandleW(0),0);
     if(child){
       ::SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(g_fonts.ui),TRUE);
@@ -3162,10 +3416,12 @@ void CreateLayoutControls(){
       if(old)g_child_procs[child]=old;
     }
   }
+  UpdateComboDrawStyles();
   PlaceFrameOverlay();
 }
 
 void Rebuild(int cw,int ch){
+  UpdateRtlState();
   BuildLayout(cw,ch);
   CreateLayoutControls();
   const int max_scroll=g_layout.virtual_h-g_layout.content_h;
@@ -3222,8 +3478,64 @@ void DrawNativeCheckBox(HDC dc,const RECT& box,bool checked,bool disabled){
              (disabled?DFCS_INACTIVE:0);
   ::DrawFrameControl(dc,const_cast<RECT*>(&box),DFC_BUTTON,style);
 }
+void ApplyStartupFocus(){
+  if(g_startup_focus.empty()||!g_hwnd)return;
+  const std::string focus=g_startup_focus;
+  g_startup_focus.clear();
+  if(focus=="language"){
+    HWND combo=Ctl(kIdComboLanguage);
+    if(!combo)return;
+    ::SetFocus(combo);
+    ::SendMessageW(combo,CB_SHOWDROPDOWN,TRUE,0);
+    return;
+  }
+  if(focus!="layout")return;
+  const int max_scroll=g_layout.virtual_h-g_layout.content_h;
+  for(std::size_t i=0;i<g_layout.controls.size();++i){
+    const Control& c=g_layout.controls[i];
+    if(c.id!=kIdComboLayoutDirection||c.page!=kPageSettings)continue;
+    int want=c.y+c.h-g_layout.content_h+S(40);
+    if(want<0)want=0;
+    if(want>max_scroll)want=max_scroll>0?max_scroll:0;
+    g_scroll=want;
+    RebuildCurrent();
+    HWND h=Ctl(kIdComboLayoutDirection);
+    if(!h)return;
+    ::SetFocus(h);
+    ::SendMessageW(h,CB_SHOWDROPDOWN,TRUE,0);
+    return;
+  }
+}
+void RestartForLayout(){
+  if(!g_self||!g_hwnd)return;
+  std::string error;
+  SaveConfig(g_self->config_path(),*g_self->config(),&error);
+  RelaxChildJobForElevation();
+  wchar_t exe[MAX_PATH]={0};
+  const DWORD exe_len=::GetModuleFileNameW(0,exe,MAX_PATH);
+  if(exe_len==0||exe_len>=MAX_PATH)return;
+  wchar_t pid_text[32]={0};
+  ::wsprintfW(pid_text,L"%lu",
+              static_cast<unsigned long>(::GetCurrentProcessId()));
+  std::wstring params=L"--cea-elevated-restart=1 --cea-wait-pid=";
+  params+=pid_text;
+  params+=L" --cea-page=settings --cea-focus=";
+  params+=Utf8ToWide(g_layout_restart_focus.empty()
+      ?std::string("language"):g_layout_restart_focus);
+  SHELLEXECUTEINFOW info; ZeroMemory(&info,sizeof(info));
+  info.cbSize=sizeof(info);
+  info.fMask=SEE_MASK_NOASYNC;
+  info.lpFile=exe; info.lpParameters=params.c_str();
+  info.nShow=SW_SHOWNORMAL;
+  if(::ShellExecuteExW(&info)==FALSE)return;
+  RequestAppExit(false);
+}
 LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam){
   switch(message){
+    case kMsgLayoutRestart: RestartForLayout(); return 0;
+    case kMsgComboRows:
+      CompactComboRows(reinterpret_cast<HWND>(lparam));
+      return 0;
     case WM_PAINT:{
       PAINTSTRUCT ps; HDC dc=::BeginPaint(hwnd,&ps);
       RECT r; ::GetClientRect(hwnd,&r);
@@ -3278,6 +3590,8 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
         return 0;
       }
       if(code==CBN_SELCHANGE){
+        if(id==kIdComboLanguage)g_layout_restart_focus="language";
+        if(id==kIdComboLayoutDirection)g_layout_restart_focus="layout";
         if(id==kIdComboTemplateFormat)g_template_format=SelOf(kIdComboTemplateFormat);
         if(id==kIdComboToastAppList)ApplyToastAppListChoice();
         ReadControls(g_self->config());
@@ -3312,13 +3626,15 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
     case WM_DRAWITEM:{
       DRAWITEMSTRUCT* item=reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
       if(!item)break;
-      if(g_native_controls&&item->CtlType!=ODT_BUTTON)break;
       if(item->CtlType==ODT_BUTTON){DrawButtonItem(item);return TRUE;}
-      if(item->CtlType==ODT_COMBOBOX){DrawComboItem(item);return TRUE;}
+      if(item->CtlType==ODT_COMBOBOX&&ComboOwnerDrawn(item->hwndItem)){
+        DrawComboItem(item);return TRUE;}
       break;
     }
     case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN:{
+      if(message==WM_CTLCOLORLISTBOX)
+        ::PostMessageW(hwnd,kMsgComboRows,0,lparam);
       if(g_native_controls){
         if(message==WM_CTLCOLORBTN){
           // WM_CTLCOLORBTN must return the card-colour brush, or the control rectangle becomes a grey bar.
@@ -3420,7 +3736,8 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
     }
     case WM_VSCROLL:{
       // lParam != 0 (lparam here) means a child control (combo list / scroll bar) sent it.
-      if(lparam!=0)return ::DefWindowProcW(hwnd,message,wparam,lparam);
+      HWND bar=reinterpret_cast<HWND>(lparam);
+      if(bar&&bar!=g_scrollbar)return ::DefWindowProcW(hwnd,message,wparam,lparam);
       if(!g_native_controls)return 0;
       const int code=LOWORD(wparam);
       int pos=g_scroll;
@@ -3433,7 +3750,8 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
         case SB_THUMBPOSITION: case SB_THUMBTRACK:{
           SCROLLINFO si; ZeroMemory(&si,sizeof(si));
           si.cbSize=sizeof(si); si.fMask=SIF_TRACKPOS;
-          if(::GetScrollInfo(hwnd,SB_VERT,&si))pos=si.nTrackPos;
+          if(::GetScrollInfo(bar?bar:hwnd,bar?SB_CTL:SB_VERT,&si))
+            pos=si.nTrackPos;
           break;}
         case SB_TOP: pos=0; break;
         case SB_BOTTOM: pos=max_scroll; break;
@@ -3548,6 +3866,14 @@ std::string MainWindow::CurrentPageName() const {
 }
 void MainWindow::ApplyElevationResumePage(){
   const wchar_t* cmd=::GetCommandLineW();
+  const wchar_t* focus=cmd?::wcsstr(cmd,L"--cea-focus="):0;
+  if(focus){
+    focus+=12;  // length of "--cea-focus="
+    std::wstring name;
+    for(int i=0;i<32&&focus[i]&&focus[i]!=L' '&&focus[i]!=L'"';++i)
+      name+=focus[i];
+    g_startup_focus=WideToUtf8(name);
+  }
   const wchar_t* at=cmd?::wcsstr(cmd,L"--cea-page="):0;
   if(!at)return;
   at+=11;  // length of "--cea-page="
@@ -3559,11 +3885,13 @@ void MainWindow::ApplyElevationResumePage(){
 int MainWindow::Show(std::string* diagnostic){
   if(diagnostic)diagnostic->clear();
   g_self=this; g_classic=classic_mode_;
+  UpdateRtlState();
   SetElevationHandoffHook(&ElevationHandoff);
   g_toast_capable=caps::MayHaveWinRtToast(version_);
   HDC dc=::GetDC(0);
   if(dc){const int dpi=::GetDeviceCaps(dc,LOGPIXELSX);
     if(dpi>0)g_scale=dpi*100/96; ::ReleaseDC(0,dc);}
+  if(!g_classic)g_scale=g_scale*Win32ScreenFitPercent()/100;
   scale_percent_=g_scale;
   g_icon_font_ready=LoadIconFont();
   MakeFonts(); LanguageCodes(); LoadCredits();
@@ -3634,6 +3962,7 @@ int MainWindow::Show(std::string* diagnostic){
   SetStatus(table_->Get(keys::kLogReady));
   SetStatus(table_->Get(keys::kLogHint));
   ApplyHotkey(); sink_->OnConfigEdited();
+  ApplyStartupFocus();
   MSG msg; ZeroMemory(&msg,sizeof(msg)); BOOL result;
   while((result=::GetMessageW(&msg,0,0,0))!=0){
     if(result==-1){if(diagnostic)diagnostic->append("GetMessageW failed");return 1;}

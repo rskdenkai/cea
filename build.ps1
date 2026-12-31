@@ -75,11 +75,12 @@ function Promote-StagedRelease {
         catch { Write-Host ("    !! locked, kept in temp: " + $relative) -ForegroundColor Yellow }
     }
     Clear-CeaDirectory $StageRoot
-    if ((Get-ChildItem -Path $StageRoot -Force | Measure-Object).Count -eq 0) {
-        Remove-Item -Path $StageRoot -Force
-    } else {
-        Write-Host "    !! releases\temp not empty" -ForegroundColor Yellow
+    $leftovers = @(Get-ChildItem -Path $StageRoot -Recurse -File -Force)
+    if ($leftovers.Count -ne 0) {
+        throw ("releases\temp still holds {0} file(s) that could not be moved (app probably running): {1}" -f
+            $leftovers.Count, (($leftovers | Select-Object -First 3 -ExpandProperty Name) -join ', '))
     }
+    if (Test-Path $StageRoot) { Remove-Item -Path $StageRoot -Force }
     $files = Get-ChildItem -Path $ReleaseRoot -Recurse -File
     $bytes = ($files | Measure-Object -Property Length -Sum).Sum
     Write-Host ("==> Release: releases\ ({0} files, {1:N1} MB)" -f

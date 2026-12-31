@@ -254,6 +254,10 @@ void ApplyLine(AppConfig* config, const std::string& line) {
       config->desktop_taskbar_separate = ParseBool(value, config->desktop_taskbar_separate);
   else if (key == "desktop_text_shadow")
       config->desktop_text_shadow = ParseBool(value, config->desktop_text_shadow);
+  else if (key == "force_rtl")
+      config->force_rtl = ParseBool(value, config->force_rtl);
+  else if (key == "force_ltr")
+      config->force_ltr = ParseBool(value, config->force_ltr);
   else if (key == "toast_source")     config->toast.source = value;
   else if (key == "toast_aumid")      config->toast.aumid = value;
   else if (key == "toast_title")      config->toast.title = value;
@@ -352,6 +356,8 @@ AppConfig::AppConfig()
       capture_target("window"), capture_method("overlay"),
       desktop_icons_delay_ms(0), desktop_taskbar_separate(false),
       desktop_text_shadow(true),
+      force_rtl(false),
+      force_ltr(false),
       elevation("asInvoker"), auto_elevate(false),
       dialog_type("MessageBoxW"), dialog_mode("classic"),
       special_type("winver"), special_bsod_text(DefaultBsodText()),
@@ -489,6 +495,8 @@ std::string SerializeConfig(const AppConfig& config) {
       << "dialog_show_titlebar=" << (config.dialog_show_titlebar ? "true" : "false") << "\n"
       << "desktop_taskbar_separate=" << (config.desktop_taskbar_separate ? "true" : "false") << "\n"
       << "desktop_text_shadow=" << (config.desktop_text_shadow ? "true" : "false") << "\n"
+      << "force_rtl=" << (config.force_rtl ? "true" : "false") << "\n"
+      << "force_ltr=" << (config.force_ltr ? "true" : "false") << "\n"
       << "toast_source="     << config.toast.source << "\n"
       << "toast_aumid="      << config.toast.aumid << "\n"
       << "toast_title="      << config.toast.title << "\n"
@@ -705,6 +713,12 @@ void ApplyCommandLine(int argc, char** argv, AppConfig* out) {
 std::string LocaleFileName(const std::string& language) {
   if (language == "auto") return SystemLanguageCode() + ".json";
   return language + ".json";
+}
+
+LayoutDirection ConfigLayoutDirection(const AppConfig& config) {
+  if (config.force_rtl) return kLayoutForceRtl;
+  if (config.force_ltr) return kLayoutForceLtr;
+  return kLayoutByLanguage;
 }
 
 bool IsSupportedLanguage(const std::string& language) {

@@ -52,6 +52,10 @@ struct AppConfig {
   // XP only: hijack the wallpaper with pure white/black PNGs so the shell keeps
   // drawing drop shadows behind desktop icon labels.
   bool desktop_text_shadow;
+  // Mirrors the UI even when the active language is LTR.
+  bool force_rtl;
+  // Keeps the UI LTR even when the active language is RTL.
+  bool force_ltr;
   unsigned int desktop_icons_delay_ms;
   std::string elevation;
   bool auto_elevate;
@@ -133,6 +137,13 @@ bool ImportTemplateAs(const std::string& text, const std::string& kind,
                       std::string* error);
 
 void ApplyCommandLine(int argc, char** argv, AppConfig* out);
+
+enum LayoutDirection {
+  kLayoutByLanguage = 0,
+  kLayoutForceLtr = 1,
+  kLayoutForceRtl = 2
+};
+LayoutDirection ConfigLayoutDirection(const AppConfig& config);
 
 std::string LocaleFileName(const std::string& language);
 
