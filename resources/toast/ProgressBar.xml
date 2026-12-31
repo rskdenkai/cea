@@ -1,0 +1,12 @@
+<toast launch="action=viewDownload&amp;downloadId=9438108">
+<visual>
+<binding template="ToastGeneric">
+<text>Downloading this week's new music...</text>
+<progress title="Katy Perry" value="0.35" valueStringOverride="3/15 songs" status="Downloading..."/>
+</binding>
+</visual>
+<actions>
+<action arguments="action=pauseDownload&amp;downloadId=9438108" content="Pause"/>
+<action arguments="action=cancelDownload&amp;downloadId=9438108" content="Cancel"/>
+</actions>
+</toast>

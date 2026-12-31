@@ -1,0 +1,15 @@
+<toast launch="action=answer&amp;callId=938163" scenario="incomingCall">
+<visual>
+<binding template="ToastGeneric">
+<text>Andrew Bares</text>
+<text>Incoming Call - Mobile</text>
+<image hint-crop="circle" src="file://%EXEPATH%\100.jpg"/>
+</binding>
+</visual>
+<actions>
+<action content="Text reply" imageUri="file://%EXEPATH%\message.png" arguments="action=textReply&amp;callId=938163"/>
+<action content="Reminder"  imageUri="file://%EXEPATH%\reminder.png" arguments="action=reminder&amp;callId=938163"/>
+<action content="Ignore" imageUri="file://%EXEPATH%\cancel.png" arguments="action=ignore&amp;callId=938163"/>
+<action content="Answer"  imageUri="file://%EXEPATH%\telephone.png" arguments="action=answer&amp;callId=938163"/>
+</actions>
+</toast>

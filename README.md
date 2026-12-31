@@ -1,0 +1,72 @@
+<p align="center">
+  <img src="modern/CEA_modern/Assets/Square150x150Logo.scale-200.png" width="96" alt="Crazy Error Asseter" />
+</p>
+<h1 align="center">Crazy Error Asseter</h1>
+<p align="center">
+  An all-in-one Crazy Error assets tool for Windows.
+</p>
+<p align="center">
+  English | <a href="README_zh.md">繁體中文</a>
+</p>
+
+## Compatibility
+
+| Line | Bit | Supported OS | Front end |
+| --- | --- | --- | --- |
+| Modern | x64 Only | Windows 10 (1809+) / 11 | WinUI `core/modern/modern.exe` |
+| Legacy | Both x86 and x64 | Windows Vista - 10 (1809-) | Win32 `core/legacy/legacy.exe` |
+| Relive | x86 Only | Windows 2000 / XP | Win32 `core/relive.exe` |
+
+> Developer / Insider builds receive limited testing and are not the primary target. Basic functionality is expected but not guaranteed.
+
+## Preview
+
+| Modern | Legacy | Relive |
+| :---: | :---: | :---: |
+| <img src="preview/ModernEN.png" width="380" alt="Modern preview" /> | <img src="preview/LegacyEN.png" width="300" alt="Legacy preview" /> | <img src="preview/ReliveEN.png" width="260" alt="Relive preview" /> |
+
+## How to use
+
+Download from Releases.
+
+> For Windows 11 and Windows 2000 through Windows 10 (before 1809):
+> Just download `CEA_x.xx.zip`.
+
+> For Windows 10 1809 and later:
+> `CEA_x.xx_runtime.zip` is recommended, or manually install `Windows App Runtime 2.x (MSIX package ≥ 2.7.2.0)`.
+
+Run `CEA.exe`, all editions share same `config.ini`.
+
+- `CEA.exe -modern` — force WinUI 3
+- `CEA.exe -win32` — force Win32
+- `CEA.exe -relive` — force Relive
+
+## Build
+
+Requires CMake 4.3+, Ninja, MinGW-w64 (x86_64 and i686), and MSVC + Windows App SDK for WinUI 3.
+
+```bash
+./build.sh                                # Debug, all targets (Git Bash)
+./build.sh --target Modern --config Release
+./build.sh --target Final                 # Release bundle -> releases/
+```
+
+On Windows PowerShell, use `./build.ps1 -Target Final`.
+
+## Layout
+
+- `src/core/` — shared C++11 core
+- `src/win32/`, `src/relive/`, `src/launcher/` — native app layers
+- `modern/CEA_modern/` — WinUI 3 XAML front end
+- `resources/` — embedded locales, icons, avatars, and credits (`RCDATA`)
+
+## Contributing
+
+Contributions are welcome via Pull Requests, including new translations and translation updates.
+To debug a translation, create `lang/` next to `CEA.exe` and put `xx-XX.json` files in it. Loose files override the embedded locales; the release bundle ships no `lang/` folder.
+
+## License
+
+Self-written code is licensed under the [MIT License](LICENSE).
+
+This project is a rewrite; upstream projects serve as behavioral references only.

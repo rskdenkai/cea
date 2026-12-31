@@ -1,0 +1,732 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="CEA_modern.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Crazy Error Asseter">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="BaseAlt" />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid" RequestedTheme="Dark">
+        <Grid.Resources>
+            <Style x:Key="FluentCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="16" />
+            </Style>
+            <DataTemplate x:Key="WrapButtonContent">
+                <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </DataTemplate>
+            <Style x:Key="CardIconStyle" TargetType="FontIcon">
+                <Setter Property="FontSize" Value="24" />
+                <Setter Property="Foreground" Value="#3DAEE9" />
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="Margin" Value="0,0,0,6" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="0"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            IsPaneOpen="False"
+            OpenPaneLength="196"
+            PaneDisplayMode="LeftCompact"
+            SelectionChanged="NavView_SelectionChanged">
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavHome" Tag="home" Icon="Home" Content="Home" />
+                <NavigationViewItem x:Name="NavDialog" Tag="dialog" Content="Dialog">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xF7ED;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavToast" Tag="toast" Content="Toast">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xEC42;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavCapture" Tag="capture" Content="Capture">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xF406;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavUac" Tag="uac" Content="UAC">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE7EF;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="NavSettings" Tag="settings" Icon="Setting" Content="Settings" />
+                <NavigationViewItem x:Name="NavAbout" Tag="about" Content="About">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE946;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavExit" Tag="exit" Content="Exit">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE7E8;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+
+            <ScrollViewer x:Name="ContentScroll" Padding="24,0,24,0"
+                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          SizeChanged="OnContentScrollSizeChanged">
+                <!-- Top inset is content margin, not ScrollViewer padding: it scrolls
+                     away with the page instead of leaving a fixed blank strip. -->
+                <Grid Margin="0,24,0,8">
+                    <StackPanel x:Name="PageHome" Spacing="12" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="HomeTitleText" FontSize="22" FontWeight="SemiBold" Text="Crazy Error Asseter" />
+                            <TextBlock x:Name="HomeSubtitleText" Opacity="0.78" FontSize="14" TextWrapping="Wrap" Text="Windows 对话框、Toast 与透明截图素材生成器" />
+                        </StackPanel>
+
+                        <Grid ColumnSpacing="12" RowSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource FluentCardStyle}" MinHeight="150">
+                                <StackPanel Spacing="8">
+                                    <FontIcon Glyph="&#xE722;" Style="{StaticResource CardIconStyle}" />
+                                    <TextBlock x:Name="CardCaptureTitle" FontSize="14" FontWeight="SemiBold" Text="截图" />
+                                    <TextBlock x:Name="CardCaptureDesc" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="对窗口、Toast或桌面截图" />
+                                    <Button x:Name="BtnCardCapture" Margin="0,4,0,0" Style="{StaticResource AccentButtonStyle}" Click="OnCardGoCaptureClick" Content="Open Capture"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource FluentCardStyle}" MinHeight="150">
+                                <StackPanel Spacing="8">
+                                    <FontIcon Glyph="&#xE8BD;" Style="{StaticResource CardIconStyle}" />
+                                    <TextBlock x:Name="CardToastTitle" FontSize="14" FontWeight="SemiBold" Text="Toast" />
+                                    <TextBlock x:Name="CardToastDesc" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="自订 Toast" />
+                                    <Button x:Name="BtnCardToast" Margin="0,4,0,0" Click="OnCardGoToastClick" Content="Open Toast"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource FluentCardStyle}" MinHeight="150">
+                                <StackPanel Spacing="8">
+                                    <FontIcon Glyph="&#xE8A5;" Style="{StaticResource CardIconStyle}" />
+                                    <TextBlock x:Name="CardDialogTitle" FontSize="14" FontWeight="SemiBold" Text="对话方块" />
+                                    <TextBlock x:Name="CardDialogDesc" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="基于 WinUI 或 Legacy 自订弹窗" />
+                                    <Button x:Name="BtnCardDialog" Margin="0,4,0,0" Click="OnCardGoDialogClick" Content="Open Dialog"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource FluentCardStyle}" MinHeight="140">
+                                <StackPanel Spacing="8">
+                                    <FontIcon Glyph="&#xE8B9;" Style="{StaticResource CardIconStyle}" />
+                                    <TextBlock x:Name="CardIconsTitle" FontSize="14" FontWeight="SemiBold" Text="截取桌面图标" />
+                                    <TextBlock x:Name="CardIconsDesc" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="立即最小化所有程序，截取透明桌面图标及任务栏" />
+                                    <Button x:Name="BtnQuickDesktopIcons" Margin="0,4,0,0" Click="OnQuickDesktopIconsClick" Content="Capture Icons"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource FluentCardStyle}" MinHeight="140">
+                                <StackPanel Spacing="8">
+                                    <FontIcon Glyph="&#xE8AB;" Style="{StaticResource CardIconStyle}" />
+                                    <TextBlock x:Name="CardComposeTitle" FontSize="14" FontWeight="SemiBold" Text="双背景合成" />
+                                    <TextBlock x:Name="CardComposeDesc" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="选定黑底白底图片手工生成透明图片" />
+                                    <Button x:Name="BtnCardCompose" Margin="0,4,0,0" Click="OnGoComposeClick" Content="Open Merge"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Row="2" Grid.Column="1" Style="{StaticResource FluentCardStyle}" MinHeight="140">
+                                <StackPanel Spacing="8">
+                                    <FontIcon Glyph="&#xE713;" Style="{StaticResource CardIconStyle}" />
+                                    <TextBlock x:Name="CardSettingsTitle" FontSize="14" FontWeight="SemiBold" Text="设定" />
+                                    <TextBlock x:Name="CardSettingsDesc" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="管理 CEA 的行为" />
+                                    <Button x:Name="BtnCardSettings" Margin="0,4,0,0" Click="OnCardGoSettingsClick" Content="Open Settings"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+
+                    <StackPanel x:Name="PageCapture" Visibility="Collapsed" Spacing="10" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="LabelCaptureHeader" FontSize="22" FontWeight="SemiBold" Text="Capture options" />
+                            <TextBlock x:Name="CaptureSubtitleText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" Text="" />
+                        </StackPanel>
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <ComboBox x:Name="TargetCombo" Header="Capture target" SelectionChanged="OnTargetChanged" MinWidth="200" HorizontalAlignment="Left"/>
+                                <CheckBox x:Name="TaskbarSeparateCheck" Content="Also save taskbar separately" Visibility="Collapsed" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <ComboBox x:Name="CaptureMethodCombo" Header="Capture method" MinWidth="200" HorizontalAlignment="Left"/>
+                                <TextBox x:Name="IconsDelayBox" GotFocus="OnDelayBoxGotFocus" LostFocus="OnDelayBoxLostFocus" MinWidth="200" HorizontalAlignment="Left">
+                                    <TextBox.Header>
+                                        <TextBlock x:Name="IconsDelayHeader" FontStyle="Normal" />
+                                    </TextBox.Header>
+                                </TextBox>
+                                <Button x:Name="BtnCaptureNow" Style="{StaticResource AccentButtonStyle}" Click="OnCaptureNowClick" Content="Capture Now" HorizontalAlignment="Left" Margin="0,4,0,0"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="ComposeSectionHeader" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" Text="Dual-backdrop Merge" />
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnSpacing="12" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid Grid.Column="0" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="WhiteImageBox" Grid.Column="0" Header="White backdrop" HorizontalAlignment="Stretch"/>
+                                        <Button x:Name="BtnBrowseWhite" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseWhiteClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    </Grid>
+                                    <Grid Grid.Column="1" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="BlackImageBox" Grid.Column="0" Header="Black backdrop" HorizontalAlignment="Stretch"/>
+                                        <Button x:Name="BtnBrowseBlack" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseBlackClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    </Grid>
+                                    <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="ComposeOutputBox" Grid.Column="0" Header="Export to" HorizontalAlignment="Stretch"/>
+                                        <Button x:Name="BtnBrowseComposeOutput" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseComposeOutputClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    </Grid>
+                                </Grid>
+                                <Button x:Name="BtnComposeExport" Style="{StaticResource AccentButtonStyle}" Click="OnComposeExportClick" Content="Merge and Export" Margin="0,4,0,0"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="PageUac" Visibility="Collapsed" Spacing="10" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="LabelUacHeader" FontSize="22" FontWeight="SemiBold" Text="UAC" />
+                            <TextBlock x:Name="UacSubtitleText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" Text="" />
+                        </StackPanel>
+                        <Border x:Name="UacAdminHint" Style="{StaticResource FluentCardStyle}" Visibility="Collapsed">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE946;" FontSize="16" FontFamily="Segoe MDL2 Assets" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Top" Margin="0,2,0,0" Grid.Column="0" />
+                                    <TextBlock x:Name="UacAdminHintText" FontSize="13" Opacity="0.8" TextWrapping="Wrap" Grid.Column="1" Text="" />
+                                </Grid>
+                                <Button x:Name="BtnUacRestartAdmin" Click="OnRestartElevatedClick" Content="" HorizontalAlignment="Left"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBox x:Name="UacDisplayNameBox" Header="Display name" HorizontalAlignment="Stretch" />
+                                <TextBox x:Name="UacPublisherBox" Header="Publisher name" HorizontalAlignment="Stretch" />
+                                <ComboBox x:Name="UacSignCombo" Header="Signing" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnUacSignChanged" />
+                                <TextBlock x:Name="UacHintText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" Text="" />
+                                <TextBox x:Name="UacFileNameBox" Header="File name" HorizontalAlignment="Stretch" />
+                                <Grid HorizontalAlignment="Stretch">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="UacIconBox" Header="Custom icon" HorizontalAlignment="Stretch" Grid.Column="0" />
+                                    <Button x:Name="BtnBrowseUacIcon" Click="OnBrowseUacIconClick" Content="Browse" Grid.Column="1" VerticalAlignment="Bottom" Margin="8,0,0,0"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                                <Button x:Name="BtnGenerateUac" Style="{StaticResource AccentButtonStyle}" Click="OnGenerateUacClick" Content="Generate UAC" HorizontalAlignment="Left" Margin="0,4,0,0"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="PageToast" Visibility="Collapsed" Spacing="10" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="LabelToastHeader" FontSize="22" FontWeight="SemiBold" Text="Toast" />
+                            <TextBlock x:Name="ToastSubtitleText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" Text="" />
+                        </StackPanel>
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ToastSourceBox" Grid.Column="0" Header="Source name" HorizontalAlignment="Stretch"/>
+                                    <Button x:Name="BtnPickApp" Grid.Column="1" VerticalAlignment="Bottom" Click="OnPickAppClick" Content="Pick app..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                                <ComboBox x:Name="ToastAppListCombo" Header="Installed apps" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnToastAppListChanged" />
+                                <TextBox x:Name="ToastAumidBox" Header="App ID" HorizontalAlignment="Stretch"/>
+                                <TextBox x:Name="ToastAttributionBox" Header="Attribution" HorizontalAlignment="Stretch"/>
+                                <Button x:Name="BtnClearRegistrations" Click="OnClearRegistrationsClick" Content="Clear leftover registrations"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                <TextBox x:Name="ToastTitleBox" Header="Title" HorizontalAlignment="Stretch"/>
+                                <TextBox x:Name="ToastBodyBox" Header="Text" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" HorizontalAlignment="Stretch"/>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ToastButton1Box" Grid.Column="0" Header="Button 1" HorizontalAlignment="Stretch"/>
+                                    <TextBox x:Name="ToastButton2Box" Grid.Column="1" Header="Button 2" HorizontalAlignment="Stretch"/>
+                                </Grid>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ToastImage1Box" Grid.Column="0" Header="Image 1" HorizontalAlignment="Stretch"/>
+                                    <ComboBox x:Name="ToastKind1Combo" Grid.Column="1" VerticalAlignment="Bottom" MinWidth="160" HorizontalAlignment="Left" />
+                                    <Button x:Name="BtnBrowseImage1" Grid.Column="2" VerticalAlignment="Bottom" Click="OnBrowseToastImage1Click" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ToastImage2Box" Grid.Column="0" Header="Image 2" HorizontalAlignment="Stretch"/>
+                                    <ComboBox x:Name="ToastKind2Combo" Grid.Column="1" VerticalAlignment="Bottom" MinWidth="160" HorizontalAlignment="Left" />
+                                    <Button x:Name="BtnBrowseImage2" Grid.Column="2" VerticalAlignment="Bottom" Click="OnBrowseToastImage2Click" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ToastIconBox" Grid.Column="0" GotFocus="OnIconBoxGotFocus" LostFocus="OnIconBoxLostFocus" HorizontalAlignment="Stretch">
+                                        <TextBox.Header>
+                                            <TextBlock x:Name="ToastIconHeader" FontStyle="Normal" />
+                                        </TextBox.Header>
+                                    </TextBox>
+                                    <Button x:Name="BtnBrowseIcon" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseIconClick" Content="Browse"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnUseAppIcon" Grid.Column="2" VerticalAlignment="Bottom" Click="OnUseAppIconClick" Content="Use app icon"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="ToastScenarioCombo" Grid.Column="0" Header="Scenario" MinWidth="200" HorizontalAlignment="Left" />
+                                    <ComboBox x:Name="ToastDurationCombo" Grid.Column="1" Header="Duration" MinWidth="200" HorizontalAlignment="Left" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="16">
+                                    <CheckBox x:Name="ToastSilentCheck" Content="Silent" />
+                                    <CheckBox x:Name="ToastShowAttributionCheck" Content="Show attribution" />
+                                </StackPanel>
+                                <ComboBox x:Name="ToastPresetCombo" Header="XML preset" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnToastPresetChanged" />
+                                <TextBox x:Name="ToastDropdownBox" Header="Dropdown" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" HorizontalAlignment="Stretch" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ToastProgressValueBox" Grid.Column="0" Header="Progress value" HorizontalAlignment="Stretch" />
+                                    <TextBox x:Name="ToastProgressStatusBox" Grid.Column="1" Header="Progress status" HorizontalAlignment="Stretch" />
+                                </Grid>
+                                <TextBox x:Name="ToastLaunchBox" Header="Launch" HorizontalAlignment="Stretch" />
+                                <TextBox x:Name="ToastXmlBox" Header="Toast XML" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="160" HorizontalAlignment="Stretch" />
+                                <Grid Margin="0,4,0,0" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="BtnPreviewToast" Grid.Column="0" Style="{StaticResource AccentButtonStyle}" Click="OnPreviewToastClick" Content="Generate" HorizontalAlignment="Stretch"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnLoadToastXml" Grid.Column="1" Click="OnLoadToastXmlClick" Content="Load XML" HorizontalAlignment="Stretch"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnExportXml" Grid.Column="2" Click="OnExportToastXmlClick" Content="Export Toast XML" HorizontalAlignment="Stretch"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="PageDialog" Visibility="Collapsed" Spacing="10" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="LabelDialogHeader" FontSize="22" FontWeight="SemiBold" Text="Dialog" />
+                            <TextBlock x:Name="DialogSubtitleText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" Text="" />
+                        </StackPanel>
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="DialogModeCombo" Grid.Column="0" Header="Generation mode"
+                                          SelectionChanged="OnDialogModeChanged" MinWidth="200" HorizontalAlignment="Left"/>
+                                    <ComboBox x:Name="DialogApiCombo" Grid.Column="1" Header="Dialog API"
+                                          Visibility="Collapsed" SelectionChanged="OnDialogModeChanged" MinWidth="200" HorizontalAlignment="Left"/>
+                                </Grid>
+                                <StackPanel x:Name="SpecialBsodPanel" Visibility="Collapsed" Spacing="8">
+                                    <TextBox x:Name="SpecialBsodTitleBox" Header="Title" HorizontalAlignment="Stretch"/>
+                                    <TextBox x:Name="SpecialBsodTextBox" Header="Content" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88" HorizontalAlignment="Stretch"/>
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="SpecialBsodColorCombo" Grid.Column="0" Header="Background color"
+                                                  MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnSpecialColorChanged"/>
+                                        <TextBox x:Name="SpecialBsodColorValueBox" Grid.Column="1" Header="Color value"
+                                                 Visibility="Collapsed" MinWidth="200" HorizontalAlignment="Left"/>
+                                    </Grid>
+                                </StackPanel>
+                                <TextBox x:Name="DialogTitleBox" Header="Title" HorizontalAlignment="Stretch"/>
+                                <TextBox x:Name="DialogInstructionBox" Header="Instruction" HorizontalAlignment="Stretch"/>
+                                <TextBox x:Name="DialogContentBox" Header="Content" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88" HorizontalAlignment="Stretch"/>
+                                <Grid x:Name="DialogFieldVisibilityPanel" ColumnSpacing="16" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="DialogShowTitleCheck" Grid.Column="0" Content="Show title" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                    <CheckBox x:Name="DialogShowInstructionCheck" Grid.Column="1" Content="Show instruction" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                    <CheckBox x:Name="DialogShowContentCheck" Grid.Column="2" Content="Show content" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                </Grid>
+                                <StackPanel Orientation="Vertical" Spacing="10">
+                                    <Grid x:Name="DialogIconGrid" ColumnSpacing="12" RowSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <ComboBox x:Name="DialogTitleIconKindCombo" Header="Title bar icon" SelectionChanged="OnDialogIconKindChanged" MinWidth="200" HorizontalAlignment="Left" Grid.Row="0" Grid.Column="0"/>
+                                        <ComboBox x:Name="DialogBodyIconKindCombo" Header="In-window icon" SelectionChanged="OnDialogIconKindChanged" MinWidth="200" HorizontalAlignment="Left" Grid.Row="0" Grid.Column="1"/>
+                                        <StackPanel Grid.Row="1" Grid.Column="0" x:Name="TitleIconCustomPanel" Visibility="Collapsed" Spacing="8">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="DialogTitleIconBox" Grid.Column="0" HorizontalAlignment="Stretch"/>
+                                            <Button x:Name="BtnBrowseTitleIcon" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseTitleIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                        </Grid>
+                                        <ComboBox x:Name="DialogTitleIconIndexCombo" Header="Icon index" MinWidth="200" HorizontalAlignment="Left"/>
+                                    </StackPanel>
+                                        <StackPanel Grid.Row="1" Grid.Column="1" x:Name="BodyIconCustomPanel" Visibility="Collapsed" Spacing="8">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="DialogBodyIconBox" Grid.Column="0" HorizontalAlignment="Stretch"/>
+                                            <Button x:Name="BtnBrowseBodyIcon" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseBodyIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                        </Grid>
+                                        <ComboBox x:Name="DialogBodyIconIndexCombo" Header="Icon index" MinWidth="200" HorizontalAlignment="Left"/>
+                                    </StackPanel>
+                                        <ComboBox x:Name="DialogBarCombo" Header="Header bar (TaskDialog)" MinWidth="200" HorizontalAlignment="Left" Grid.Row="2" Grid.Column="0"/>
+                                        <ComboBox x:Name="DialogWidthCombo" Header="Title bar width" Visibility="Collapsed" MinWidth="200" HorizontalAlignment="Left" Grid.Row="2" Grid.Column="1" SelectionChanged="OnDialogWidthChanged"/>
+                                    </Grid>
+                                    <StackPanel x:Name="DialogButtonsHeaderPanel" Margin="0,16,0,0" Spacing="4">
+                                        <TextBlock x:Name="DialogButtonsHeader" FontSize="14" Text="Buttons" />
+                                        <ComboBox x:Name="DialogButtonsCombo" MinWidth="200" HorizontalAlignment="Left"
+                                                  SelectionChanged="OnDialogButtonsComboChanged" Visibility="Collapsed" />
+                                    </StackPanel>
+                                    <Grid x:Name="DialogButtonSetGrid" ColumnSpacing="4" RowSpacing="2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <CheckBox x:Name="BtnSetOk" Grid.Row="0" Grid.Column="0" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="OK" />
+                                        <CheckBox x:Name="BtnSetCancel" Grid.Row="0" Grid.Column="1" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Cancel" />
+                                        <CheckBox x:Name="BtnSetYes" Grid.Row="0" Grid.Column="2" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Yes" />
+                                        <CheckBox x:Name="BtnSetNo" Grid.Row="1" Grid.Column="0" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="No" />
+                                        <CheckBox x:Name="BtnSetRetry" Grid.Row="1" Grid.Column="1" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Retry" />
+                                        <CheckBox x:Name="BtnSetApply" Grid.Row="1" Grid.Column="2" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Apply" />
+                                        <CheckBox x:Name="BtnSetBrowse" Grid.Row="2" Grid.Column="0" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Browse" />
+                                        <CheckBox x:Name="BtnSetClose" Grid.Row="2" Grid.Column="1" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Close" />
+                                        <CheckBox x:Name="BtnSetHelp" Grid.Row="2" Grid.Column="2" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Help" />
+                                        <CheckBox x:Name="BtnSetIgnore" Grid.Row="3" Grid.Column="0" Padding="4,2" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" Content="Ignore" />
+                                    </Grid>
+                                    <CheckBox x:Name="DialogButtonsCustomCheck" Content="Custom list" Checked="OnDialogButtonsCustomChanged" Unchecked="OnDialogButtonsCustomChanged" />
+                                    <Button x:Name="BtnDialogButtonAdd" Content="Add" Click="OnDialogButtonAddClick" Visibility="Collapsed"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <ListView x:Name="DialogButtonList" CanReorderItems="True" CanDragItems="True"
+                                              AllowDrop="True" SelectionMode="None" MaxHeight="240"
+                                              Visibility="Collapsed" />
+                                </StackPanel>
+
+                                <StackPanel x:Name="SpecialPanel" Visibility="Collapsed" Spacing="10">
+                                    <StackPanel x:Name="SpecialWinverPanel" Visibility="Collapsed" Spacing="8">
+                                        <TextBox x:Name="SpecialWinverAppBox" Header="Program name" HorizontalAlignment="Stretch"/>
+                                        <TextBox x:Name="SpecialWinverTextBox" Header="Version text" HorizontalAlignment="Stretch"/>
+                                    </StackPanel>
+                                    <StackPanel x:Name="SpecialStoppedPanel" Visibility="Collapsed" Spacing="8">
+                                        <Grid x:Name="SpecialStopLegacyIconGrid" ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox x:Name="SpecialStopIconBox" Grid.Column="0" Header="Program icon" HorizontalAlignment="Stretch"/>
+                                                <Button x:Name="BtnBrowseSpecialStopIcon" Grid.Column="1" VerticalAlignment="Bottom"
+                                                        Click="OnBrowseSpecialStopIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                            </Grid>
+                                            <Grid Grid.Column="1" ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox x:Name="SpecialStopTitleIconBox" Grid.Column="0" Header="Title bar icon" HorizontalAlignment="Stretch"/>
+                                                <Button x:Name="BtnBrowseSpecialStopTitleIcon" Grid.Column="1" VerticalAlignment="Bottom"
+                                                        Click="OnBrowseSpecialStopTitleIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                            </Grid>
+                                        </Grid>
+                                        <Grid x:Name="SpecialIconIndexGrid" ColumnSpacing="12" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="SpecialStopIconIndexCombo" Grid.Column="0" Header="Icon index"
+                                                      MinWidth="200" HorizontalAlignment="Left"/>
+                                            <ComboBox x:Name="SpecialStopTitleIconIndexCombo" Grid.Column="1" Header="Icon index"
+                                                      MinWidth="200" HorizontalAlignment="Left"/>
+                                        </Grid>
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="SpecialStopCountCombo" Grid.Column="0" Header="Option count"
+                                                      MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnSpecialCountChanged"/>
+                                            <Button x:Name="BtnSpecialAddOption" Grid.Column="1" VerticalAlignment="Bottom"
+                                                    Click="OnSpecialAddOptionClick" Content="Add"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                        </Grid>
+                                        <Grid x:Name="SpecialOptionsGrid" ColumnSpacing="12" RowSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBox x:Name="SpecialOption1Box" Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch"/>
+                                            <TextBox x:Name="SpecialOption2Box" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"/>
+                                            <TextBox x:Name="SpecialOption3Box" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch"/>
+                                            <TextBox x:Name="SpecialOption4Box" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"/>
+                                            <TextBox x:Name="SpecialOption5Box" Grid.Row="2" Grid.Column="0" HorizontalAlignment="Stretch"/>
+                                        </Grid>
+                                        <TextBox x:Name="SpecialStopDetailBox" Header="Problem details" HorizontalAlignment="Stretch"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <CheckBox x:Name="DialogShowExternalCheck" Content="Show externally" Visibility="Collapsed" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <CheckBox x:Name="DialogShowTitlebarCheck" Content="Show title bar" Visibility="Collapsed" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+
+                                <Grid x:Name="DialogFontPanel" ColumnSpacing="8" HorizontalAlignment="Left">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="200" />
+                                        <ColumnDefinition Width="120" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="DialogFontFaceCombo" Grid.Column="0" Header="Font" MinWidth="200" HorizontalAlignment="Left"
+                                              SelectionChanged="OnDialogFontFaceChanged" />
+                                    <TextBox x:Name="DialogFontSizeBox" Grid.Column="1" Header="Font size" HorizontalAlignment="Stretch"
+                                             GotFocus="OnFontSizeBoxGotFocus" LostFocus="OnFontSizeBoxLostFocus"/>
+                                </Grid>
+                                <ComboBox x:Name="DialogTemplateFormatCombo" Header="Template format" MinWidth="200" HorizontalAlignment="Left" />
+                                <Grid Margin="0,4,0,0" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="BtnResetDialogCustom" Grid.Column="0" Click="OnResetDialogCustomClick" Content="Reset custom" HorizontalAlignment="Stretch"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnPreviewDialog" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="OnPreviewDialogClick" Content="Generate" HorizontalAlignment="Stretch"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnDialogExportTpl" Grid.Column="2" Click="OnTemplateClick" Tag="dialog:export" Content="Export template" HorizontalAlignment="Stretch"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnDialogImportTpl" Grid.Column="3" Click="OnTemplateClick" Tag="dialog:import" Content="Import template" HorizontalAlignment="Stretch"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="PageSettings" Visibility="Collapsed" Spacing="10" HorizontalAlignment="Stretch" LostFocus="OnSettingsChanged">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="LabelSettingsHeader" FontSize="22" FontWeight="SemiBold" Text="Settings" />
+                            <TextBlock x:Name="SettingsSubtitleText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" Text="" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="GeneralHeader" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0" Text="General" />
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="4">
+                                    <ComboBox x:Name="LanguageCombo" Header="Interface language" SelectionChanged="OnLanguageChanged" MinWidth="200" HorizontalAlignment="Left"/>
+                                    <TextBlock x:Name="LanguageTranslatorText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" Text="" />
+                                </StackPanel>
+                                <ComboBox x:Name="CloseActionCombo" Header="Close button" SelectionChanged="OnSettingsChanged" MinWidth="200" HorizontalAlignment="Left"/>
+                                <ComboBox x:Name="DarkModeCombo" Header="Color mode" SelectionChanged="OnDarkModeChanged" MinWidth="200" HorizontalAlignment="Left"/>
+                                <CheckBox x:Name="EnableAnimationsCheck" Content="" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <CheckBox x:Name="ConfirmExitCheck" Content="" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <TextBlock x:Name="FilesHeader" FontSize="14" FontWeight="SemiBold" Margin="0,6,0,0" Text="Files" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="OutputDirBox" Grid.Column="0" Header="Capture folder" HorizontalAlignment="Stretch"/>
+                                    <Button x:Name="BtnBrowseOutput" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseOutputClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                                <CheckBox x:Name="ExperimentalSortCheck" Content="" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <CheckBox x:Name="CustomNameCheck" Content="" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <StackPanel x:Name="CustomNamePanel" Visibility="Collapsed" Spacing="8">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="FileNamePatternBox" Grid.Column="0" Header="" HorizontalAlignment="Stretch" GotFocus="OnNamePatternGotFocus" LostFocus="OnNamePatternLostFocus" />
+                                        <TextBox x:Name="DesktopNamePatternBox" Grid.Column="1" Header="" HorizontalAlignment="Stretch" GotFocus="OnNamePatternGotFocus" LostFocus="OnNamePatternLostFocus" />
+                                    </Grid>
+                                    <Border x:Name="NameHintPanel" Visibility="Collapsed" Padding="10,6" CornerRadius="6"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock x:Name="NameHintAvailableText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="NameHintRequiredText" FontSize="12" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="NameHintDetailText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="FileNameTimeFormatBox" Grid.Column="0" Header="" HorizontalAlignment="Stretch" />
+                                        <TextBox x:Name="FileNameFocusedBox" Grid.Column="1" Header="" HorizontalAlignment="Stretch" />
+                                        <TextBox x:Name="FileNameUnfocusedBox" Grid.Column="2" Header="" HorizontalAlignment="Stretch" />
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock x:Name="LabelShotHeader" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" Text="Capture" />
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="HotkeyGroupHeader" FontSize="14" FontWeight="SemiBold" Text="Hotkey" />
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyCheck" Content="Enable background hotkey" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyCtrlCheck" Grid.Column="0" Padding="4,2" Content="Ctrl" />
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyAltCheck" Grid.Column="1" Padding="4,2" Content="Alt" />
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyShiftCheck" Grid.Column="2" Padding="4,2" Content="Shift" />
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyWinCheck" Grid.Column="3" Padding="4,2" Content="Win" />
+                                </Grid>
+                                <ComboBox x:Name="HotkeyKeyCombo" Header="Main key" SelectionChanged="OnHotkeyKeyChanged" MinWidth="200" HorizontalAlignment="Left"/>
+                                <TextBlock x:Name="HotkeyPreviewText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" Text="" />
+                                <TextBlock x:Name="ShotOptionsHeader" FontSize="14" FontWeight="SemiBold" Margin="0,8,0,0" Text="Capture options" />
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="ShotNotifyCheck" Content="Send a system notification when capture completes" />
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="ShotOutputActiveCheck" Content="Save active window" />
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="ShotOutputInactiveCheck" Content="Save inactive window" />
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="ShotMaskCheck" Content="Save mask" />
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="ShotCursorCheck" Content="Capture cursor" />
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="ShotClipboardCheck" Content="Also copy to clipboard" />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock x:Name="LogHeader" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" Text="Log" />
+                        <Border x:Name="LogCard" Style="{StaticResource FluentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="ShowLogCheck" Content="Show log panel" />
+                                <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
+                                         TextWrapping="Wrap" IsSpellCheckEnabled="False"
+                                         FontFamily="Consolas" FontSize="11"
+                                         MinHeight="170" MaxHeight="260" HorizontalAlignment="Stretch"/>
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                    <Button x:Name="BtnExportLog" Click="OnExportLogClick" Content="Export log"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnClearLog" Click="OnClearLogClick" Content="Clear log"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock x:Name="AdvancedHeader" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" Text="Advanced" />
+                        <Border Style="{StaticResource FluentCardStyle}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="BtnPrepareLocale" Grid.Column="0" Click="OnPrepareLocaleClick" Content="Prepare translation files" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
+                                <Button x:Name="BtnResetSettings" Grid.Column="1" Click="OnResetSettingsClick" Content="Reset settings" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
+                                <Button x:Name="BtnSystemFont" Grid.Column="2" Click="OnSystemFontClick" Content="System-managed font" HorizontalAlignment="Stretch" MinHeight="34" ContentTemplate="{StaticResource WrapButtonContent}" />
+                            </Grid>
+                        </Border>
+
+                    </StackPanel>
+
+                    <Grid x:Name="PageAbout" Visibility="Collapsed">
+                        <Border Style="{StaticResource FluentCardStyle}" Padding="32,32,32,32"
+                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                            <StackPanel Spacing="18" Margin="0,24,0,0">
+                                <Image x:Name="AboutAppIcon" Width="80" Height="80" HorizontalAlignment="Center" Margin="0,8,0,8" />
+                                <TextBlock x:Name="AboutAppNameText" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Text="Crazy Error Asseter" />
+                                <TextBlock x:Name="AboutVersionText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" HorizontalAlignment="Center" Text="" />
+                                <TextBlock x:Name="AboutIntroText" FontSize="13" Opacity="0.85" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,16" Text="" />
+                                <TextBlock x:Name="AboutAuthorsHeader" FontSize="15" FontWeight="SemiBold" Text="作者" />
+                                <StackPanel x:Name="AboutAuthorsList" Spacing="18" />
+                                <TextBlock x:Name="AboutTrailblazersHeader" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" Text="早期测试者" />
+                                <StackPanel x:Name="AboutTrailblazersList" Spacing="18" />
+                                <TextBlock x:Name="AboutThanksHeader" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" Text="特别感谢" />
+                                <StackPanel x:Name="AboutThanksList" Spacing="18" />
+                                <TextBlock x:Name="AboutContributorsHeader" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" Text="贡献者" />
+                                <StackPanel x:Name="AboutContributorsList" Spacing="18" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </ScrollViewer>
+        </NavigationView>
+
+        <Border x:Name="StatusBorder" Grid.Row="1" Padding="16,6" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <TextBlock x:Name="StatusText" Text="" FontSize="11" Opacity="0.85" TextWrapping="Wrap" />
+        </Border>
+    </Grid>
+</Window>

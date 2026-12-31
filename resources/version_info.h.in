@@ -1,0 +1,11 @@
+// Generated from resources/version.txt by CMake configure_file and by
+// build.ps1 (Write-CeaVersionHeader). Never edit by hand: version.txt is the
+// single source of truth for both the embedded RCDATA and VERSIONINFO.
+#ifndef CEA_GENERATED_VERSION_INFO_H
+#define CEA_GENERATED_VERSION_INFO_H
+
+#define CEA_VERSION_TEXT "@CEA_VERSION_TEXT@"
+#define CEA_VERSION_QUAD @CEA_VERSION_QUAD@
+#define CEA_VERSION_QUAD_TEXT "@CEA_VERSION_QUAD_TEXT@"
+
+#endif

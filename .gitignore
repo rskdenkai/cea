@@ -1,0 +1,115 @@
+# Ignore everything by default; unignore only source, assets, and docs.
+*
+!*/
+
+# Build outputs and local caches
+/releases/
+/cmake-build-debug/
+/cmake-build-release/
+/cmake-build-system-debug/
+/cmake-build-x86-debug/
+/cmake-build-x86-release/
+.*/
+/upper/
+/modern/**/Generated Files/
+/modern/**/x64/
+/modern/**/ARM64/
+/modern/**/Win32/
+/modern/**/packages/
+/modern/**/AppPackages/
+/modern/**/BundleArtifacts/
+/modern/**/*.user
+/modern/**/*.suo
+/modern/**/*.db
+/modern/**/*.ilk
+/modern/**/*.log
+/modern/**/*.tlog/
+/modern/**/*.res
+/modern/**/*.pdb
+*.sai2
+# Local Authenticode signing material never leaves this machine.
+*.pfx
+*.pvk
+*.spc
+*.cer
+/*.ini
+/*.png
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+
+# Root files
+!/.gitignore
+!/build.ps1
+!/build.sh
+!/CMakeLists.txt
+!/CMakePresets.json
+!/LICENSE
+!/README.md
+!/README_zh.md
+/git-commit.bat
+
+# Preview images for README
+!/preview/**/*.png
+
+# Resources
+!/resources/**/*.csv
+!/resources/**/*.dll
+!/resources/**/*.h
+!/resources/**/*.html
+!/resources/**/*.in
+!/resources/**/*.ico
+!/resources/**/*.json
+!/resources/**/*.manifest
+!/resources/**/*.md
+!/resources/**/*.msix
+!/resources/**/*.png
+!/resources/**/*.py
+!/resources/**/*.rc
+!/resources/**/*.rgba
+!/resources/**/*.ttf
+!/resources/**/*.txt
+!/resources/**/*.xml
+!/resources/**/*.jpg
+!/resources/**/*.yaml
+
+# Modern (WinUI 3)
+!/modern/**/*.appxmanifest
+!/modern/**/*.config
+!/modern/**/*.cpp
+!/modern/**/*.filters
+!/modern/**/*.h
+!/modern/**/*.ico
+!/modern/**/*.idl
+!/modern/**/*.manifest
+!/modern/**/*.md
+!/modern/**/*.png
+!/modern/**/*.rc
+!/modern/**/*.slnx
+!/modern/**/*.txt
+!/modern/**/*.vcxproj
+!/modern/**/*.xaml
+
+# Win32, Relive, Launcher, Host, and shared Core
+!/src/**/*.cpp
+!/src/**/*.h
+!/src/**/*.md
+
+# Generated at build time from resources/version.txt
+/resources/version_info.h
+
+# Local-only About page preview tool
+/resources/about-prev.py
+
+# Only the two root READMEs are published.
+/**/README*
+/**/readme*
+!/README.md
+!/README_zh.md
+
+# Local-only icon browser tooling; kept on disk but never published.
+/resources/icons/index.html
+/resources/icons/icons.json
+/resources/icons/icons.csv

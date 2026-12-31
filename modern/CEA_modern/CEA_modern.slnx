@@ -1,0 +1,10 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="CEA_modern.vcxproj" Id="0f5dc656-9d29-4377-87eb-a933429c10be">
+    <Deploy />
+  </Project>
+</Solution>

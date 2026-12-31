@@ -1,0 +1,14 @@
+<toast launch="action=openThread&amp;threadId=92187">
+<visual>
+<binding template="ToastGeneric">
+<text hint-maxLines="1">Jill Bender</text>
+<text>Check out where we camped last weekend!It was incredible, wish you could have come on the backpacking trip!</text>
+<image placement="appLogoOverride" hint-crop="circle" src="file://%EXEPATH%\65.jpg"/>
+<image placement="hero" src="file://%EXEPATH%\180.jpg"/>
+</binding>
+</visual>
+<actions>
+<input id="textBox" type="text" placeHolderContent="reply"/>
+<action content="Send" imageUri="file://%EXEPATH%\send.png" hint-inputId="textBox" arguments="action=reply&amp;threadId=92187"/>
+</actions>
+</toast>
