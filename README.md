@@ -32,7 +32,7 @@ Download from Releases.
 > For Windows 11 and Windows 2000 through Windows 10 (before 1809):
 > Just download `CEA_x.xx.zip`.
 
-> For Windows 10 1809 and later:
+> For Windows 10 (1809+):
 > `CEA_x.xx_runtime.zip` is recommended, or manually install `Windows App Runtime 2.x (MSIX package ≥ 2.7.2.0)`.
 
 Run `CEA.exe`, all editions share same `config.ini`.
