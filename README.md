@@ -41,6 +41,14 @@ Run `CEA.exe`, all editions share same `config.ini`.
 - `CEA.exe -win32` — force Win32
 - `CEA.exe -relive` — force Relive
 
+## Antivirus False Positives
+
+Microsoft Defender may occasionally flag `CEA.exe` as `Trojan:Win32/Wacatac.C!ml` or a similar machine-learning detection.
+
+CEA includes screen capture, wallpaper and desktop icon changes, registry updates, and elevation helpers—behaviors that commonly trigger heuristic or behavioral analysis.
+
+All release binaries are built from the source in this repository; if blocked, add the file to your exclusion or allowlist.
+
 ## Build
 
 Requires CMake 4.3+, Ninja, MinGW-w64 (x86_64 and i686), and MSVC + Windows App SDK for WinUI 3.

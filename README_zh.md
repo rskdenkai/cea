@@ -41,6 +41,14 @@
 - `CEA.exe -win32` — 強制使用 Legacy 前端
 - `CEA.exe -relive` — 強制使用 Relive 前端
 
+## 防毒軟體誤報
+
+Microsoft Defender 偶爾會將 `CEA.exe` 誤判為 `Trojan:Win32/Wacatac.C!ml` 或類似的機器學習偵測結果。
+
+CEA 本身包含螢幕擷取、桌布與桌面圖示調整、登錄檔設定及權限提升協助程式等功能，這類行為較容易觸發啟發式或行為分析。
+
+所有發行執行檔皆由本儲存庫的原始碼建置；若遭防毒軟體誤攔截，將該檔案加入排除或允許清單即可。
+
 ## 建置
 
 需要 CMake 4.3+、Ninja、MinGW-w64（x86_64 與 i686），以及 MSVC＋Windows App SDK（供 WinUI 3 使用）。
