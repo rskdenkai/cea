@@ -1,0 +1,5 @@
+{
+"gh":"GitHub", "https://github.com/*";
+"bl":"bilibili", "https://space.bilibili.com/*";
+"yt":"YouTube", "https://www.youtube.com/@*"
+}

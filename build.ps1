@@ -299,15 +299,15 @@ function Read-CeaVersion {
     if ($text.Length -gt 0 -and [int]$text[0] -eq 0xFEFF) {
         $text = $text.Substring(1).Trim()
     }
-    if ($text -notmatch '^\d+(\.\d+)*[a-zA-Z]?$') {
-        throw "resources\version.txt must contain only a version number (e.g. 1.0 or 1.0a), got: $text"
+    if ($text -notmatch '^\d+(\.\d+)*([a-zA-Z]+[0-9]*)?$') {
+        throw "resources\version.txt must contain only a version number (e.g. 1.0, 1.0a or 1.0RC1), got: $text"
     }
     return $text
 }
 
 function Sync-PackageVersion {
     param([string]$Version)
-    $parts = @(($Version -replace '[a-zA-Z]+$','').Split('.'))
+    $parts = @(($Version -replace '[a-zA-Z]+[0-9]*$','').Split('.'))
     while ($parts.Count -lt 4) { $parts += '0' }
     $quad = ($parts | Select-Object -First 4) -join '.'
     $manifest = Join-Path $RepoRoot "modern\CEA_modern\Package.appxmanifest"
@@ -326,7 +326,7 @@ function Sync-PackageVersion {
 
 function Write-CeaVersionHeader {
     param([string]$Version)
-    $parts = @(($Version -replace '[a-zA-Z]+$','').Split('.'))
+    $parts = @(($Version -replace '[a-zA-Z]+[0-9]*$','').Split('.'))
     while ($parts.Count -lt 4) { $parts += '0' }
     $quad = (($parts | Select-Object -First 4) -join ',')
     $quadText = ($parts | Select-Object -First 4) -join '.'

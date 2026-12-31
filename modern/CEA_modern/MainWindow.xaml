@@ -382,6 +382,16 @@
                                     <ComboBox x:Name="DialogApiCombo" Grid.Column="1" Header="Dialog API"
                                           Visibility="Collapsed" SelectionChanged="OnDialogModeChanged" MinWidth="200" HorizontalAlignment="Left"/>
                                 </Grid>
+                                <Grid x:Name="DialogFieldVisibilityPanel" ColumnSpacing="16" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="DialogShowTitleCheck" Grid.Column="0" Content="Show title" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                    <CheckBox x:Name="DialogShowInstructionCheck" Grid.Column="1" Content="Show instruction" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                    <CheckBox x:Name="DialogShowContentCheck" Grid.Column="2" Content="Show content" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                </Grid>
                                 <StackPanel x:Name="SpecialBsodPanel" Visibility="Collapsed" Spacing="8">
                                     <TextBox x:Name="SpecialBsodTitleBox" Header="Title" HorizontalAlignment="Stretch"/>
                                     <TextBox x:Name="SpecialBsodTextBox" Header="Content" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88" HorizontalAlignment="Stretch"/>
@@ -399,16 +409,6 @@
                                 <TextBox x:Name="DialogTitleBox" Header="Title" HorizontalAlignment="Stretch"/>
                                 <TextBox x:Name="DialogInstructionBox" Header="Instruction" HorizontalAlignment="Stretch"/>
                                 <TextBox x:Name="DialogContentBox" Header="Content" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88" HorizontalAlignment="Stretch"/>
-                                <Grid x:Name="DialogFieldVisibilityPanel" ColumnSpacing="16" Visibility="Collapsed">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <CheckBox x:Name="DialogShowTitleCheck" Grid.Column="0" Content="Show title" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
-                                    <CheckBox x:Name="DialogShowInstructionCheck" Grid.Column="1" Content="Show instruction" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
-                                    <CheckBox x:Name="DialogShowContentCheck" Grid.Column="2" Content="Show content" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
-                                </Grid>
                                 <StackPanel Orientation="Vertical" Spacing="10">
                                     <Grid x:Name="DialogIconGrid" ColumnSpacing="12" RowSpacing="10">
                                         <Grid.ColumnDefinitions>
@@ -708,8 +708,13 @@
                             <StackPanel Spacing="18" Margin="0,24,0,0">
                                 <Image x:Name="AboutAppIcon" Width="80" Height="80" HorizontalAlignment="Center" Margin="0,8,0,8" />
                                 <TextBlock x:Name="AboutAppNameText" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Text="Crazy Error Asseter" />
+                                <TextBlock x:Name="AboutIntroText" FontSize="13" Opacity="0.85" TextWrapping="Wrap" TextAlignment="Center" Margin="0,-6,0,-6" Text="" />
                                 <TextBlock x:Name="AboutVersionText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" HorizontalAlignment="Center" Text="" />
-                                <TextBlock x:Name="AboutIntroText" FontSize="13" Opacity="0.85" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,16" Text="" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12" Margin="0,-2,0,0">
+                                    <HyperlinkButton x:Name="AboutProjectHomeLink" Click="OnProjectHomeClick" Content="Project home" />
+                                    <TextBlock Text="|" Opacity="0.5" VerticalAlignment="Center" FontSize="12" />
+                                    <HyperlinkButton x:Name="AboutCheckUpdateLink" Click="OnCheckUpdateClick" Content="Check for updates" />
+                                </StackPanel>
                                 <TextBlock x:Name="AboutAuthorsHeader" FontSize="15" FontWeight="SemiBold" Text="作者" />
                                 <StackPanel x:Name="AboutAuthorsList" Spacing="18" />
                                 <TextBlock x:Name="AboutTrailblazersHeader" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" Text="早期测试者" />

@@ -50,6 +50,9 @@
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Interop.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.Web.Http.h>
+#include <winrt/Windows.Networking.Connectivity.h>
 
 #include <algorithm>
 #include <chrono>
@@ -59,6 +62,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -317,6 +321,97 @@ std::string FromHString(winrt::hstring const& text) {
   return cea::WideToUtf8(std::wstring(text.c_str(), text.size()));
 }
 
+struct CeaVersion {
+  int part[3] = {0, 0, 0};
+  // A missing suffix means final; letter tags come first, then "RC<n>".
+  int suffix = 100;
+};
+
+CeaVersion ParseCeaVersion(const std::string& text) {
+  CeaVersion v;
+  std::size_t i = 0;
+  if (i < text.size() && (text[i] == 'v' || text[i] == 'V')) ++i;
+  for (int slot = 0; slot < 3 && i < text.size(); ++slot) {
+    if (text[i] < '0' || text[i] > '9') break;
+    int value = 0;
+    while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+      value = value * 10 + (text[i] - '0');
+      ++i;
+    }
+    v.part[slot] = value;
+    if (i < text.size() && text[i] == '.') ++i;
+    else break;
+  }
+  while (i < text.size() &&
+         !((text[i] >= 'a' && text[i] <= 'z') ||
+           (text[i] >= 'A' && text[i] <= 'Z'))) ++i;
+  const std::size_t tag_begin = i;
+  while (i < text.size() &&
+         ((text[i] >= 'a' && text[i] <= 'z') ||
+          (text[i] >= 'A' && text[i] <= 'Z'))) ++i;
+  if (i > tag_begin) {
+    std::string tag = text.substr(tag_begin, i - tag_begin);
+    for (std::size_t j = 0; j < tag.size(); ++j) {
+      if (tag[j] >= 'A' && tag[j] <= 'Z')
+        tag[j] = static_cast<char>(tag[j] - 'A' + 'a');
+    }
+    int number = 0;
+    bool has_number = false;
+    while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+      number = number * 10 + (text[i] - '0');
+      ++i;
+      has_number = true;
+    }
+    if (tag == "rc" && has_number) v.suffix = 26 + number;
+    else if (tag.size() == 1) v.suffix = tag[0] - 'a' + 1;
+  }
+  return v;
+}
+
+int CompareCeaVersion(const CeaVersion& a, const CeaVersion& b) {
+  for (int i = 0; i < 3; ++i) {
+    if (a.part[i] != b.part[i]) return a.part[i] < b.part[i] ? -1 : 1;
+  }
+  if (a.suffix != b.suffix) return a.suffix < b.suffix ? -1 : 1;
+  return 0;
+}
+
+// The releases endpoint is an array of objects; only top-level tag_name
+// matters, so scanning quoted values is enough and avoids a JSON dependency.
+std::string LatestReleaseTag(const std::string& json) {
+  const std::string key = "\"tag_name\"";
+  std::string best;
+  CeaVersion best_version;
+  std::size_t pos = 0;
+  for (;;) {
+    pos = json.find(key, pos);
+    if (pos == std::string::npos) break;
+    pos += key.size();
+    const std::size_t colon = json.find(':', pos);
+    if (colon == std::string::npos) break;
+    const std::size_t begin = json.find('"', colon);
+    if (begin == std::string::npos) break;
+    const std::size_t end = json.find('"', begin + 1);
+    if (end == std::string::npos) break;
+    const std::string tag = json.substr(begin + 1, end - begin - 1);
+    const CeaVersion version = ParseCeaVersion(tag);
+    if (best.empty() || CompareCeaVersion(version, best_version) > 0) {
+      best = tag;
+      best_version = version;
+    }
+    pos = end + 1;
+  }
+  return best;
+}
+
+// ContentDialog keeps a 184px minimum even without content; a title-only
+// prompt overrides that template resource so no blank band is shown.
+void MakeTitleOnlyDialog(Microsoft::UI::Xaml::Controls::ContentDialog const& dialog) {
+  dialog.Resources().Insert(
+      box_value(winrt::hstring(L"ContentDialogMinHeight")),
+      box_value(static_cast<double>(0)));
+}
+
 std::vector<std::string> AvailableLanguageCodes(
     const std::string& locale_root) {
   // Core gates loose JSON files to alpha/beta builds only.
@@ -505,6 +600,11 @@ winrt::Microsoft::UI::Xaml::Window g_tray_menu_window = nullptr;
 winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer g_tray_anim_timer = nullptr;
 HWND g_tray_menu_hwnd = nullptr;
 WNDPROC g_tray_menu_original_proc = nullptr;
+std::atomic<bool> g_tray_menu_content_ready{false};
+
+struct TrayAnimState {
+  std::chrono::steady_clock::time_point start;
+};
 
 LRESULT CALLBACK TrayMenuWndProc(HWND hwnd, UINT message, WPARAM wparam,
                                  LPARAM lparam);
@@ -563,16 +663,29 @@ void AnimateTrayMenuIn(HWND menu_hwnd, int x, int y, int rise_px) {
     ::SetLayeredWindowAttributes(menu_hwnd, RGB(0, 0, 0), 255, LWA_COLORKEY);
     return;
   }
-  ::SetWindowPos(menu_hwnd, HWND_TOPMOST, x, y + rise_px, 0, 0,
-                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
-  const auto start = std::chrono::steady_clock::now();
+  const auto enqueued = std::chrono::steady_clock::now();
+  auto state = std::make_shared<TrayAnimState>();
   timer.Interval(std::chrono::milliseconds(16));
-  timer.Tick([menu_hwnd, x, y, rise_px, start](auto&& sender, auto&&) {
-    auto self = sender.as<
+  timer.Tick([menu_hwnd, x, y, rise_px, enqueued, state](auto&& sender, auto&&) {
+    auto self = sender.template as<
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>();
     if (!::IsWindow(menu_hwnd)) { self.Stop(); return; }
+    const auto now = std::chrono::steady_clock::now();
+    // XAML composes its first frame after Activate. Raising alpha before that
+    // flashes an empty rounded frame, so stay fully transparent until Loaded.
+    if (!g_tray_menu_content_ready.load() &&
+        std::chrono::duration<double>(now - enqueued).count() < 0.5) {
+      ::SetLayeredWindowAttributes(menu_hwnd, RGB(0, 0, 0), 0,
+                                   LWA_COLORKEY | LWA_ALPHA);
+      return;
+    }
+    if (state->start.time_since_epoch().count() == 0) {
+      state->start = now;
+      ::SetWindowPos(menu_hwnd, HWND_TOPMOST, x, y + rise_px, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+    }
     const double elapsed = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - start).count();
+        now - state->start).count();
     const double p = elapsed < 0.25 ? elapsed / 0.25 : 1.0;
     const double q = 1.0 - p;
     const double eased = 1.0 - q * q * q;
@@ -595,6 +708,7 @@ void AnimateTrayMenuIn(HWND menu_hwnd, int x, int y, int rise_px) {
 
 void ShowWinuiTrayMenu(HWND hwnd) {
   // Only one menu may be alive; a repeated right click recalls it once.
+  g_tray_menu_content_ready.store(false);
   if (g_tray_menu_window) {
     try { g_tray_menu_window.Close(); } catch (...) {}
     g_tray_menu_window = nullptr;
@@ -669,6 +783,17 @@ void ShowWinuiTrayMenu(HWND hwnd) {
   surface.Background(SolidColorBrush(make_color(44, 44, 44)));
   surface.CornerRadius(make_radius(6));
   surface.Child(rows);
+  surface.Loaded([](auto&&, auto&&) {
+    // One more dispatcher turn lets the first composed frame reach the screen
+    // before the fade-in raises alpha.
+    auto queue =
+        winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+    if (queue) {
+      queue.TryEnqueue([]() { g_tray_menu_content_ready.store(true); });
+    } else {
+      g_tray_menu_content_ready.store(true);
+    }
+  });
   window.Content(surface);
   g_tray_menu_window = window;
   window.Closed([](auto&&, auto&&) {
@@ -1842,6 +1967,10 @@ void MainWindow::ApplyTexts() {
   const std::string version = cea::EmbeddedVersion();
   AboutVersionText().Text(ToHString(locale_.Get(cea::keys::kAboutVersion) +
       (version.empty() ? std::string() : " " + version)));
+  AboutProjectHomeLink().Content(
+      box_value(ToHString(locale_.Get(cea::keys::kAboutProjectHome))));
+  AboutCheckUpdateLink().Content(
+      box_value(ToHString(locale_.Get(cea::keys::kAboutCheckUpdate))));
   AboutAuthorsHeader().Text(ToHString(locale_.Get(cea::keys::kAboutAuthors)));
   AboutTrailblazersHeader().Text(ToHString(locale_.Get(cea::keys::kAboutTrailblazers)));
   AboutContributorsHeader().Text(ToHString(locale_.Get(cea::keys::kAboutContributors)));
@@ -3169,6 +3298,73 @@ void MainWindow::OnPrepareLocaleClick(
   ExportLocaleDialog();
 }
 
+void MainWindow::OnProjectHomeClick(
+    winrt::Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+  winrt::Windows::System::Launcher::LaunchUriAsync(
+      winrt::Windows::Foundation::Uri(L"https://github.com/rskdenkai/cea"));
+}
+
+void MainWindow::OnCheckUpdateClick(
+    winrt::Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+  CheckForUpdates();
+}
+
+winrt::Windows::Foundation::IAsyncAction MainWindow::CheckForUpdates() {
+  bool offline = false;
+  try {
+    offline = winrt::Windows::Networking::Connectivity::NetworkInformation::
+                  GetInternetConnectionProfile() == nullptr;
+  } catch (...) {
+  }
+  const std::string current = cea::EmbeddedVersion();
+  std::string latest;
+  bool fetched = false;
+  if (!offline) {
+    try {
+      winrt::Windows::Web::Http::HttpClient client;
+      auto response = co_await client.GetAsync(winrt::Windows::Foundation::Uri(
+          L"https://api.github.com/repos/rskdenkai/cea/releases"));
+      if (response.IsSuccessStatusCode()) {
+        const auto text = co_await response.Content().ReadAsStringAsync();
+        latest = LatestReleaseTag(winrt::to_string(text));
+        fetched = true;
+      }
+    } catch (...) {
+      fetched = false;
+    }
+  }
+  ContentDialog dialog;
+  dialog.XamlRoot(RootGrid().XamlRoot());
+  dialog.RequestedTheme(RootGrid().RequestedTheme());
+  MakeTitleOnlyDialog(dialog);
+  dialog.PrimaryButtonText(ToHString(locale_.Get(cea::keys::kButtonOk)));
+  dialog.DefaultButton(ContentDialogButton::Primary);
+  bool has_update = false;
+  if (offline) {
+    dialog.Title(box_value(
+        ToHString(locale_.Get(cea::keys::kAboutUpdateOffline))));
+  } else if (!fetched || latest.empty()) {
+    dialog.Title(box_value(
+        ToHString(locale_.Get(cea::keys::kAboutUpdateError))));
+  } else if (CompareCeaVersion(ParseCeaVersion(latest),
+                               ParseCeaVersion(current)) <= 0) {
+    dialog.Title(box_value(
+        ToHString(locale_.Get(cea::keys::kAboutUpdateNone))));
+  } else {
+    has_update = true;
+    dialog.Title(box_value(ToHString(
+        locale_.Format(cea::keys::kAboutUpdateAvailable, latest))));
+    dialog.CloseButtonText(ToHString(locale_.Get(cea::keys::kButtonCancel)));
+    dialog.DefaultButton(ContentDialogButton::Close);
+  }
+  const auto result = co_await dialog.ShowAsync();
+  if (has_update && result == ContentDialogResult::Primary) {
+    co_await winrt::Windows::System::Launcher::LaunchUriAsync(
+        winrt::Windows::Foundation::Uri(ToHString(
+            "https://github.com/rskdenkai/cea/releases/tag/" + latest)));
+  }
+}
+
 void MainWindow::OnResetSettingsClick(
     winrt::Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
   suppress_events_ = true;
@@ -3369,16 +3565,25 @@ void MainWindow::ApplyDialogModeVisibility() {
   const bool stopped = special_mode && config_.special_type == "stopped";
   const Visibility generic_fields =
       special_mode && !stopped ? Visibility::Collapsed : Visibility::Visible;
-  DialogTitleBox().Visibility(generic_fields);
-  DialogInstructionBox().Visibility(generic_fields);
-  DialogContentBox().Visibility(generic_fields);
+  // WinUI content dialogs ignore icon and header-bar tweaks, and each field
+  // only exists when its matching visibility checkbox is checked.
+  auto field_visibility = [&](auto const& box) {
+    if (winui_mode && !box.IsChecked().GetBoolean())
+      return Visibility::Collapsed;
+    return generic_fields;
+  };
+  DialogTitleBox().Visibility(field_visibility(DialogShowTitleCheck()));
+  DialogInstructionBox().Visibility(field_visibility(DialogShowInstructionCheck()));
+  DialogContentBox().Visibility(field_visibility(DialogShowContentCheck()));
   DialogFieldVisibilityPanel().Visibility(winui_mode
                                               ? Visibility::Visible
                                               : Visibility::Collapsed);
-  DialogIconGrid().Visibility(special_mode ? Visibility::Collapsed
-                                          : Visibility::Visible);
-  DialogBarCombo().Visibility(special_mode ? Visibility::Collapsed
-                                           : Visibility::Visible);
+  DialogIconGrid().Visibility(special_mode || winui_mode
+                                  ? Visibility::Collapsed
+                                  : Visibility::Visible);
+  DialogBarCombo().Visibility(special_mode || winui_mode
+                                  ? Visibility::Collapsed
+                                  : Visibility::Visible);
   DialogApiCombo().Visibility(classic_mode || special_mode
                                   ? Visibility::Visible
                                   : Visibility::Collapsed);
@@ -4619,6 +4824,7 @@ winrt::Windows::Foundation::IAsyncAction MainWindow::ConfirmExitDialog() {
   ContentDialog dialog;
   dialog.XamlRoot(RootGrid().XamlRoot());
   dialog.RequestedTheme(RootGrid().RequestedTheme());
+  MakeTitleOnlyDialog(dialog);
   dialog.Title(box_value(ToHString(locale_.Get(cea::keys::kDialogExitConfirm))));
   dialog.PrimaryButtonText(ToHString(locale_.Get(cea::keys::kButtonOk)));
   dialog.CloseButtonText(ToHString(locale_.Get(cea::keys::kButtonCancel)));

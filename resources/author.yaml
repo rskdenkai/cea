@@ -1,11 +1,16 @@
 {
+"gh":"GitHub", "https://github.com/*";
+"bl":"bilibili", "https://space.bilibili.com/*";
+"yt":"YouTube", "https://www.youtube.com/@*"
+},
+{
 "username":"rskdenkai";
 "username.zh-TW":"青電柠紺";
 "username.zh-CN":"青電柠紺";
 "username.ja-JP":"レシキ電解";
 "avatar":"rskdenkai.png";
-"url_name":"GitHub", "YouTube", "bilibili";
-"url_link":"https://github.com/rskdenkai", "https://www.youtube.com/@reshiki_denkai", "https://space.bilibili.com/25251160";
+"url_name":gh, yt, bl;
+"url_link":"rskdenkai", "reshiki_denkai", "25251160";
 "content":"Project Author";
 "content.zh-TW":"專案作者";
 "content.zh-CN":"项目作者";

@@ -2268,7 +2268,15 @@ std::string PickLocaleExportCode(){
   wc.lpszClassName=cls;
   if(!::RegisterClassExW(&wc)&&::GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)
     return std::string();
-  const int w=S(360),h=S(158),pad=S(16),cw=w-2*pad;
+  // Child coordinates are client-relative, so size the window from a fixed
+  // client rect instead of passing client dimensions as window dimensions.
+  // Without AdjustWindowRectEx the caption eats the bottom row of buttons.
+  const int cw_client=S(360),ch_client=S(158),pad=S(16);
+  const int cw=cw_client-2*pad;
+  RECT frame={0,0,cw_client,ch_client};
+  ::AdjustWindowRectEx(&frame,WS_POPUP|WS_CAPTION|WS_SYSMENU,FALSE,
+                       WS_EX_DLGMODALFRAME);
+  const int w=frame.right-frame.left,h=frame.bottom-frame.top;
   RECT owner; ZeroMemory(&owner,sizeof(owner));
   ::GetWindowRect(g_hwnd,&owner);
   int x=owner.left+((owner.right-owner.left)-w)/2;
@@ -2293,13 +2301,13 @@ std::string PickLocaleExportCode(){
   picker.combo=::CreateWindowExW(0,L"ComboBox",L"",
       WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST,
       pad,pad+S(30),cw,S(120),hwnd,reinterpret_cast<HMENU>(3),inst,0);
-  const int bw=S(96),bh=S(28),by=h-pad-bh;
+  const int bw=S(96),bh=S(28),by=ch_client-pad-bh;
   HWND ok=::CreateWindowExW(0,L"Button",ok_text.c_str(),
       WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-      w-pad-2*bw-S(8),by,bw,bh,hwnd,reinterpret_cast<HMENU>(1),inst,0);
+      cw_client-pad-2*bw-S(8),by,bw,bh,hwnd,reinterpret_cast<HMENU>(1),inst,0);
   HWND cancel=::CreateWindowExW(0,L"Button",cancel_text.c_str(),
       WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-      w-pad-bw,by,bw,bh,hwnd,reinterpret_cast<HMENU>(2),inst,0);
+      cw_client-pad-bw,by,bw,bh,hwnd,reinterpret_cast<HMENU>(2),inst,0);
   const HWND children[]={label,picker.combo,ok,cancel};
   for(int i=0;i<4;++i)
     if(children[i])::SendMessageW(children[i],WM_SETFONT,
@@ -2811,13 +2819,13 @@ void Paint(HDC target,int cw,int ch){
       DrawGlyph(dc,cx-S(30),oy+S(40),S(60),kIconAbout,t.accent);
     RECT name={ox+S(40),oy+S(120),ox+L.content_w-S(40),oy+S(152)};
     DrawTxt(dc,L"Crazy Error Asseter",name,t.text,g_fonts.title,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-    RECT ver={name.left,oy+S(156),name.right,oy+S(178)};
+    RECT intro={name.left,oy+S(156),name.right,oy+S(186)};
+    DrawTxt(dc,T(keys::kAppDescription),intro,t.text,g_fonts.ui,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    RECT ver={name.left,oy+S(188),name.right,oy+S(210)};
     const std::string app_version=EmbeddedVersion();
     DrawTxt(dc,T(keys::kAboutVersion)+(app_version.empty()?std::wstring():
             std::wstring(L" ")+Utf8ToWide(app_version)),ver,t.muted,g_fonts.small,
             DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-    RECT intro={name.left,oy+S(184),name.right,oy+S(214)};
-    DrawTxt(dc,T(keys::kAppDescription),intro,t.text,g_fonts.ui,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     int y=oy+S(240);
     const char* headers[4]={keys::kAboutAuthors,keys::kAboutTrailblazers,
                             keys::kAboutThanks,keys::kAboutContributors};

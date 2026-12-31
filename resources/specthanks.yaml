@@ -1,4 +1,9 @@
 {
+"gh":"GitHub", "https://github.com/*";
+"bl":"bilibili", "https://space.bilibili.com/*";
+"yt":"YouTube", "https://www.youtube.com/@*"
+},
+{
 "username":"Alguimist";
 "avatar":"alguimist.png";
 "url_name":"AutoHotKey Forum";
@@ -8,29 +13,29 @@
 {
 "username":"Cvolton";
 "avatar":"cvolton.png";
-"url_name":"GitHub";
-"url_link":"https://github.com/Cvolton";
+"url_name":gh;
+"url_link":"Cvolton";
 "content":"AeroShot, CppShot"
 },
 {
 "username":"Guillaume";
 "avatar":"guillaume.png";
-"url_name":"GitHub";
-"url_link":"https://github.com/ixe013";
+"url_name":gh;
+"url_link":"ixe013";
 "content":"notifu"
 },
 {
 "username":"nlLuigi";
 "avatar":"nlluigi.png";
-"url_name":"YouTube";
-"url_link":"https://www.youtube.com/c/nlLuigi";
+"url_name":yt;
+"url_link":"nlgxzef-but-green";
 "content":"nlLuigi Asses Pack"
 },
 {
 "username":"Orient Hoshi";
 "avatar":"orient_hoshi.png";
-"url_name":"bilibili";
-"url_link":"https://b23.tv/1IJp4d6";
+"url_name":bl;
+"url_link":"292676251";
 "content":"Icon Design";
 "content.zh-TW":"圖示設計";
 "content.zh-CN":"图标设计";
@@ -39,8 +44,8 @@
 {
 "username":"pix";
 "avatar":"pix.png";
-"url_name":"GitHub", "YouTube";
-"url_link":"https://github.com/pixxxxyll", "https://www.youtube.com/@pixxxxyll";
+"url_name":gh, yt;
+"url_link":"pixxxxyll", "pixxxxyll";
 "content":"Windows Toast Generator"
 },
 {
@@ -53,7 +58,7 @@
 {
 "username":"ThioJoe";
 "avatar":"thiojoe.png";
-"url_name":"GitHub";
-"url_link":"https://github.com/ThioJoe";
+"url_name":gh;
+"url_link":"ThioJoe";
 "content":"Modern Windows Message Box Generator"
 }

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <map>
 
 namespace cea {
 namespace {
@@ -38,55 +39,150 @@ std::string Trim(const std::string& s) {
   return s.substr(b, e - b);
 }
 
+struct Value {
+  std::string text;
+  bool quoted;
+};
+
 struct Field {
   std::string key;
-  std::vector<std::string> values;
+  std::vector<Value> values;
 };
+
+// Values are either "quoted strings" or bare shorthand identifiers; the
+// distinction decides whether an URL is used verbatim or expanded.
+std::vector<Value> ParseValues(const std::string& text) {
+  std::vector<Value> values;
+  std::string::size_type pos = 0;
+  while (pos < text.size()) {
+    while (pos < text.size() &&
+           (text[pos] == ',' || text[pos] == ' ' || text[pos] == '\t' ||
+            text[pos] == '\r' || text[pos] == '\n')) ++pos;
+    if (pos >= text.size()) break;
+    Value value;
+    if (text[pos] == '"') {
+      const std::string::size_type close = text.find('"', pos + 1);
+      if (close == std::string::npos) break;
+      value.text = text.substr(pos + 1, close - pos - 1);
+      value.quoted = true;
+      values.push_back(value);
+      pos = close + 1;
+    } else {
+      std::string::size_type end = pos;
+      while (end < text.size() && text[end] != ',' && text[end] != ';' &&
+             text[end] != '"') ++end;
+      value.text = Trim(text.substr(pos, end - pos));
+      value.quoted = false;
+      if (!value.text.empty()) values.push_back(value);
+      pos = end;
+    }
+  }
+  return values;
+}
 
 std::vector<Field> ParseFields(const std::string& block) {
   std::vector<Field> fields;
-  std::vector<std::string> quoted;
-  std::vector<std::string::size_type> starts;
-  std::vector<std::string::size_type> ends;
   std::string::size_type pos = 0;
   while (pos < block.size()) {
-    const std::string::size_type open = block.find('"', pos);
-    if (open == std::string::npos) break;
-    const std::string::size_type close = block.find('"', open + 1);
-    if (close == std::string::npos) break;
-    quoted.push_back(block.substr(open + 1, close - open - 1));
-    starts.push_back(open);
-    ends.push_back(close);
-    pos = close + 1;
-  }
-  const std::size_t count = quoted.size();
-  std::size_t i = 0;
-  while (i + 1 < count) {
-    const std::string between =
-        block.substr(ends[i] + 1, starts[i + 1] - ends[i] - 1);
-    if (between.find(':') == std::string::npos) { ++i; continue; }
-    Field field;
-    field.key = Trim(quoted[i]);
-    field.values.push_back(quoted[i + 1]);
-    std::size_t j = i + 2;
-    while (j < count) {
-      const std::string sep =
-          block.substr(ends[j - 1] + 1, starts[j] - ends[j - 1] - 1);
-      if (sep.find(':') != std::string::npos ||
-          sep.find(',') == std::string::npos) break;
-      field.values.push_back(quoted[j]);
-      ++j;
+    const std::string::size_type end = block.find(';', pos);
+    const std::string statement = block.substr(
+        pos, end == std::string::npos ? std::string::npos : end - pos);
+    const std::string::size_type colon = statement.find(':');
+    if (colon != std::string::npos) {
+      const std::string key_part = Trim(statement.substr(0, colon));
+      if (key_part.size() >= 2 && key_part[0] == '"') {
+        const std::string::size_type key_end = key_part.rfind('"');
+        if (key_end != std::string::npos && key_end > 0) {
+          Field field;
+          field.key = key_part.substr(1, key_end - 1);
+          field.values = ParseValues(statement.substr(colon + 1));
+          if (!field.values.empty()) fields.push_back(field);
+        }
+      }
     }
-    fields.push_back(field);
-    i = j;
+    if (end == std::string::npos) break;
+    pos = end + 1;
   }
   return fields;
 }
 
+struct UrlShortcut {
+  std::string label;
+  std::string pattern;
+};
+
+typedef std::map<std::string, UrlShortcut> ShortcutMap;
+
+// Files may declare their own shortcuts in a leading block; these defaults
+// keep older lists (which use gh/yt/bl without a header) readable.
+ShortcutMap DefaultShortcuts() {
+  ShortcutMap map;
+  UrlShortcut gh = {"GitHub", "https://github.com/*"};
+  UrlShortcut bl = {"bilibili", "https://space.bilibili.com/*"};
+  UrlShortcut yt = {"YouTube", "https://www.youtube.com/@*"};
+  map["gh"] = gh;
+  map["bl"] = bl;
+  map["yt"] = yt;
+  return map;
 }
+
+bool IsDefinitionBlock(const std::vector<Field>& fields) {
+  if (fields.empty()) return false;
+  for (std::size_t i = 0; i < fields.size(); ++i) {
+    const std::string& key = fields[i].key;
+    if (key == "username" || key.compare(0, 9, "username.") == 0 ||
+        key == "avatar" || key == "content" ||
+        key.compare(0, 8, "content.") == 0 ||
+        key == "url_name" || key == "url_link") return false;
+  }
+  return true;
+}
+
+bool LooksLikeUrl(const std::string& text) {
+  return text.find("://") != std::string::npos;
+}
+
+std::string ExpandPattern(const std::string& pattern,
+                          const std::string& value) {
+  const std::string::size_type star = pattern.find('*');
+  if (star == std::string::npos) return value;
+  return pattern.substr(0, star) + value + pattern.substr(star + 1);
+}
+
+void ResolveUrls(const std::vector<Field>& fields,
+                 const ShortcutMap& shortcuts, CreditEntry* entry) {
+  const Field* names = 0;
+  const Field* links = 0;
+  for (std::size_t i = 0; i < fields.size(); ++i) {
+    if (fields[i].key == "url_name") names = &fields[i];
+    else if (fields[i].key == "url_link") links = &fields[i];
+  }
+  if (!names || !links) return;
+  const std::size_t count = names->values.size() < links->values.size()
+      ? names->values.size() : links->values.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    const Value& name = names->values[i];
+    const std::string& link = links->values[i].text;
+    std::string label = name.text;
+    std::string url = link;
+    if (!name.quoted) {
+      const ShortcutMap::const_iterator found = shortcuts.find(name.text);
+      if (found != shortcuts.end()) {
+        label = found->second.label;
+        if (!LooksLikeUrl(link))
+          url = ExpandPattern(found->second.pattern, link);
+      }
+    }
+    entry->url_names.push_back(label);
+    entry->url_links.push_back(url);
+  }
+}
+
+}  // namespace
 
 std::vector<CreditEntry> ParseCreditList(const std::string& text) {
   std::vector<CreditEntry> entries;
+  ShortcutMap shortcuts = DefaultShortcuts();
   std::string::size_type pos = 0;
   while (pos < text.size()) {
     const std::string::size_type open = text.find('{', pos);
@@ -95,33 +191,42 @@ std::vector<CreditEntry> ParseCreditList(const std::string& text) {
     if (close == std::string::npos) break;
     const std::string block = text.substr(open + 1, close - open - 1);
     const std::vector<Field> fields = ParseFields(block);
+    if (IsDefinitionBlock(fields)) {
+      for (std::size_t i = 0; i < fields.size(); ++i) {
+        if (fields[i].values.size() < 2) continue;
+        UrlShortcut shortcut = {fields[i].values[0].text,
+                                fields[i].values[1].text};
+        shortcuts[fields[i].key] = shortcut;
+      }
+      pos = close + 1;
+      continue;
+    }
     CreditEntry entry;
     bool has_username = false;
     for (std::size_t i = 0; i < fields.size(); ++i) {
       const std::string& key = fields[i].key;
-      const std::vector<std::string>& values = fields[i].values;
+      const std::vector<Value>& values = fields[i].values;
       if (key == "username" && !values.empty()) {
-        entry.username = values[0];
+        entry.username = values[0].text;
         has_username = true;
       } else if (key == "avatar" && !values.empty()) {
-        entry.avatar = values[0];
+        entry.avatar = values[0].text;
       } else if (key == "content" && !values.empty()) {
-        entry.content = values[0];
-      } else if (key == "url_name") {
-        entry.url_names = values;
-      } else if (key == "url_link") {
-        entry.url_links = values;
+        entry.content = values[0].text;
       } else if (key.compare(0, 9, "username.") == 0 && !values.empty() &&
                  IsLanguageTag(key.substr(9))) {
         entry.localized_usernames.push_back(
-            std::make_pair(key.substr(9), values[0]));
+            std::make_pair(key.substr(9), values[0].text));
       } else if (key.compare(0, 8, "content.") == 0 && !values.empty() &&
                  IsLanguageTag(key.substr(8))) {
         entry.localized_contents.push_back(
-            std::make_pair(key.substr(8), values[0]));
+            std::make_pair(key.substr(8), values[0].text));
       }
     }
-    if (has_username) entries.push_back(entry);
+    if (has_username) {
+      ResolveUrls(fields, shortcuts, &entry);
+      entries.push_back(entry);
+    }
     pos = close + 1;
   }
   return entries;

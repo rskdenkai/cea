@@ -20,7 +20,7 @@ struct OutputPolicy {
   std::string time_format;      // YYYY MM DD HH MM SS dd + separators
   std::string focused_label;    // "A"
   std::string unfocused_label;  // "B"
-  std::string language;         // drives era-aware YYYY (ja-JP -> Reiwa 8)
+  std::string language;         // drives the weekday abbreviation in dd
 
   OutputPolicy();
 };
@@ -44,8 +44,8 @@ std::string CategorizedDir(const std::string& output_dir,
 // Windows file-name sanitizer shared by every generated name.
 std::string SafeFileStem(const std::string& text);
 
-// Renders the user's time format. Only YYYY/MM/DD/HH/SS/dd tokens and
-// filename-safe separators survive; everything else is dropped.
+// Renders the user's time format. YYYY follows the OS short-date pattern and
+// calendar; only YYYY/MM/DD/HH/SS/dd tokens and filename-safe separators survive.
 std::string FormattedTimeToken(const std::string& format,
                                const std::string& language);
 

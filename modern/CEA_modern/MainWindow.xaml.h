@@ -168,6 +168,10 @@ struct MainWindow : MainWindowT<MainWindow> {
                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
   void OnPrepareLocaleClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+  void OnProjectHomeClick(winrt::Windows::Foundation::IInspectable const&,
+                          winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+  void OnCheckUpdateClick(winrt::Windows::Foundation::IInspectable const&,
+                          winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
   void OnResetSettingsClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
   void OnSystemFontClick(winrt::Windows::Foundation::IInspectable const&,
@@ -204,6 +208,7 @@ struct MainWindow : MainWindowT<MainWindow> {
   winrt::Windows::Foundation::IAsyncAction ShowInAppDialog();
   winrt::Windows::Foundation::IAsyncAction ConfirmExitDialog();
   winrt::Windows::Foundation::IAsyncAction ExportLocaleDialog();
+  winrt::Windows::Foundation::IAsyncAction CheckForUpdates();
   void FillFontCombo();
   void FillInstalledApps();
   void ScheduleInstalledApps();

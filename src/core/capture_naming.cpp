@@ -44,28 +44,32 @@ std::string Four(int value) {
   return std::string(buffer);
 }
 
-// Japan's wareki calendar is the documented regional date format; the Windows
-// "International fonts"/globalization guidance uses locale, not OS build, to
-// pick this kind of presentation. Reiwa starts 2019-05-01, Heisei 1989-01-08.
-std::string EraYear(int year, int month, int day, const std::string& language) {
-  if (language.size() >= 2 && (language[0] == 'j' || language[0] == 'J') &&
-      (language[1] == 'a' || language[1] == 'A')) {
-    const long long stamp = static_cast<long long>(year) * 10000 +
-                            static_cast<long long>(month) * 100 + day;
-    if (stamp >= 20190501) {
-      return "\xE4\xBB\xA4\xE5\x92\x8C" + std::to_string(
-          static_cast<unsigned long long>(year - 2018));
-    }
-    if (stamp >= 19890108) {
-      return "\xE5\xB9\xB3\xE6\x88\x90" + std::to_string(
-          static_cast<unsigned long long>(year - 1988));
-    }
-    if (stamp >= 19261225) {
-      return "\xE6\x98\xAD\xE5\x92\x8C" + std::to_string(
-          static_cast<unsigned long long>(year - 1925));
-    }
+// The OS short-date pattern (Region > Formats > Short date) decides whether
+// YYYY carries an era. GetDateFormatW then applies the user's calendar, so
+// wareki, Buddhist, ROC and Gregorian years all work without per-locale code.
+std::wstring ShortDateYearPicture() {
+  wchar_t picture[128] = {0};
+  const int length = ::GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE,
+                                      picture, 128);
+  if (length <= 1) return L"yyyy";
+  bool era = false;
+  bool year = false;
+  for (int i = 0; i + 1 < length; ++i) {
+    const wchar_t c = picture[i];
+    if (c == L'g' || c == L'G') era = true;
+    else if (c == L'y' || c == L'Y') year = true;
   }
-  return Four(year);
+  if (!year) return L"yyyy";
+  return era ? L"ggyyyy" : L"yyyy";
+}
+
+std::string LocalizedYear(const SYSTEMTIME& now) {
+  const std::wstring picture = ShortDateYearPicture();
+  wchar_t buffer[64] = {0};
+  const int length = ::GetDateFormatW(LOCALE_USER_DEFAULT, 0, &now,
+                                      picture.c_str(), buffer, 64);
+  if (length <= 1) return Four(now.wYear);
+  return WideToUtf8(std::wstring(buffer, length - 1));
 }
 
 std::string WeekdayToken(int weekday, const std::string& language) {
@@ -200,7 +204,7 @@ std::string FormattedTimeToken(const std::string& format,
   bool time_started = false;
   for (std::size_t i = 0; i < format.size() && out.size() < 64;) {
     if (StartsWithToken(format, i, "YYYY")) {
-      out += EraYear(now.wYear, now.wMonth, now.wDay, language);
+      out += LocalizedYear(now);
       i += 4;
       continue;
     }

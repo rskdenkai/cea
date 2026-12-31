@@ -8,9 +8,15 @@ namespace keys {
 constexpr const char* kAppBrand = "Crazy Error Asseter";
 
 constexpr const char* kAboutAuthors = "about.authors";
+constexpr const char* kAboutCheckUpdate = "about.check_update";
 constexpr const char* kAboutContributors = "about.contributors";
+constexpr const char* kAboutProjectHome = "about.project_home";
 constexpr const char* kAboutThanks = "about.thanks";
 constexpr const char* kAboutTrailblazers = "about.trailblazers";
+constexpr const char* kAboutUpdateAvailable = "about.update_available";
+constexpr const char* kAboutUpdateError = "about.update_error";
+constexpr const char* kAboutUpdateOffline = "about.update_offline";
+constexpr const char* kAboutUpdateNone = "about.update_none";
 constexpr const char* kAboutVersion = "about.version";
 
 constexpr const char* kAboutIntro = "app.description";

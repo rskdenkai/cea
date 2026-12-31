@@ -7,7 +7,10 @@
 namespace cea {
 
 // Simple list format for author.yaml / specthanks.yaml / contributors.yaml:
-// { "username":"name"; "avatar":"a.png"; "content":"text"; "url_name":"Github", "bilibili"; "url_link":"https://..." }, ...
+// { "username":"name"; "avatar":"a.png"; "content":"text"; "url_name":"Website"; "url_link":"https://..." }, ...
+// A leading block may declare URL shortcuts: { "gh":"GitHub", "https://github.com/*"; }
+// A bare "url_name":gh then uses that label and expands "*" with the matching
+// "url_link" value; a quoted name and a full URL are used unchanged.
 // "username.xx-XX" / "content.xx-XX" override the name / description; ";" ends a field, "," separates values.
 struct CreditEntry {
   std::string username;
