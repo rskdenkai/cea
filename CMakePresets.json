@@ -1,0 +1,114 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "clion-debug",
+      "displayName": "Debug x64 (CLion bundled MinGW + Ninja)",
+      "description": "使用本機 CLion 2026.2.4.1 內建的 CMake/Ninja/MinGW-w64 GCC 15.2；對應既有 cmake-build-debug。",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "D:/Applications/JetBrains/CLion 2026.2.4.1/bin/mingw/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/Applications/JetBrains/CLion 2026.2.4.1/bin/mingw/bin/c++.exe",
+        "CMAKE_RC_COMPILER": "D:/Applications/JetBrains/CLion 2026.2.4.1/bin/mingw/bin/windres.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/Applications/JetBrains/CLion 2026.2.4.1/bin/ninja/win/x64/ninja.exe"
+      }
+    },
+    {
+      "name": "clion-release",
+      "displayName": "Release x64 (CLion bundled MinGW + Ninja)",
+      "inherits": "clion-debug",
+      "binaryDir": "${sourceDir}/cmake-build-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "clion-x86-debug",
+      "displayName": "Debug x86 (i686-w64-mingw32 / msvcrt)",
+      "description": "Relive 與通用啟動器；CEA_MINGW32_ROOT 需指向 32-bit MinGW 根目錄（build.ps1 會自動偵測）。",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-x86-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "$env{CEA_MINGW32_ROOT}/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "$env{CEA_MINGW32_ROOT}/bin/c++.exe",
+        "CMAKE_RC_COMPILER": "$env{CEA_MINGW32_ROOT}/bin/windres.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/Applications/JetBrains/CLion 2026.2.4.1/bin/ninja/win/x64/ninja.exe"
+      }
+    },
+    {
+      "name": "clion-x86-release",
+      "displayName": "Release x86 (i686-w64-mingw32 / msvcrt)",
+      "inherits": "clion-x86-debug",
+      "binaryDir": "${sourceDir}/cmake-build-x86-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "system-debug",
+      "displayName": "Debug (system toolchain)",
+      "description": "不指定編譯器路徑，由環境自行偵測；供其他機器或 CI 使用。",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-system-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "clion-debug",
+      "configurePreset": "clion-debug",
+      "targets": [
+        "CEA_win32",
+        "CEA_dialog_host"
+      ]
+    },
+    {
+      "name": "clion-release",
+      "configurePreset": "clion-release",
+      "targets": [
+        "CEA_win32",
+        "CEA_dialog_host"
+      ]
+    },
+    {
+      "name": "clion-x86-debug",
+      "configurePreset": "clion-x86-debug",
+      "targets": [
+        "CEA",
+        "CEA_relive",
+        "CEA_win32_x86",
+        "CEA_privilege_host"
+      ]
+    },
+    {
+      "name": "clion-x86-release",
+      "configurePreset": "clion-x86-release",
+      "targets": [
+        "CEA",
+        "CEA_relive",
+        "CEA_win32_x86",
+        "CEA_privilege_host"
+      ]
+    },
+    {
+      "name": "system-debug",
+      "configurePreset": "system-debug",
+      "targets": [
+        "CEA",
+        "CEA_relive",
+        "CEA_win32",
+        "CEA_dialog_host"
+      ]
+    }
+  ]
+}

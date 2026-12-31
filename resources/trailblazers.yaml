@@ -1,0 +1,55 @@
+{
+"username":"Aria";
+"avatar":"aria.png";
+"url_name":"GitHub", "bilibili";
+"url_link":"https://github.com/iMoeAriaCG", "https://space.bilibili.com/422631581";
+"content":"Early Testing";
+"content.zh-TW":"早期測試";
+"content.zh-CN":"早期测试";
+"content.ja-JP":"早期テスト"
+},
+{
+"username":"SaibaReisei";
+"username.zh-TW":"張玲星";
+"username.zh-CN":"张玲星";
+"username.ja-JP":"才羽レイセイ";
+"avatar":"saibareisei.png";
+"url_name":"YouTube", "bilibili";
+"url_link":"https://www.youtube.com/@saibareisei", "https://space.bilibili.com/1637160634";
+"content":"Early Testing";
+"content.zh-TW":"早期測試";
+"content.zh-CN":"早期测试";
+"content.ja-JP":"早期テスト"
+},
+{
+"username":"wess";
+"avatar":"wess.png";
+"url_name":"YouTube", "bilibili";
+"url_link":"https://www.youtube.com/@wess_9034", "https://space.bilibili.com/3546762425928363";
+"content":"Early Testing · Desktop Shot · Custom UAC";
+"content.zh-TW":"早期測試 · 桌面擷取 · 自訂 UAC";
+"content.zh-CN":"早期测试 · 桌面截图 · 自定义 UAC";
+"content.ja-JP":"早期テスト · デスクトップキャプチャ · カスタム UAC"
+},
+{
+"username":"yuyusan";
+"avatar":"yuyu.png";
+"url_name":"GitHub", "YouTube";
+"url_link":"https://github.com/Dayuysy", "https://www.youtube.com/@bobpamania";
+"content":"Early Testing · Japanese Translation · Toaster";
+"content.zh-TW":"早期測試 · 日文翻譯 · Toaster";
+"content.zh-CN":"早期測試 · 日语翻译 · Toaster";
+"content.ja-JP":"早期テスト · 日本語訳 · とおすたあ"
+},
+{
+"username":"Zh_Jk";
+"username.zh-TW":"水瓶";
+"username.zh-CN":"水瓶";
+"avatar":"zhjk.png";
+"url_name":"GitHub";
+"url_link":"https://github.com/fantasyzhjk";
+"content":"Early Testing";
+"content.zh-TW":"早期測試";
+"content.zh-CN":"早期测试";
+"content.ja-JP":"早期テスト"
+}

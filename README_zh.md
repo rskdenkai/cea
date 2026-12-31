@@ -1,0 +1,72 @@
+<p align="center">
+  <img src="modern/CEA_modern/Assets/Square150x150Logo.scale-200.png" width="96" alt="Crazy Error Asseter" />
+</p>
+<h1 align="center">Crazy Error Asseter</h1>
+<p align="center">
+  適用於 Windows 的整合式 Crazy Error 素材工具。
+</p>
+<p align="center">
+  <a href="README.md">English</a> | 繁體中文
+</p>
+
+## 相容性
+
+| 版本線 | 位元 | 支援系統 | 前端 |
+| --- | --- | --- | --- |
+| Modern | 僅 x64 | Windows 10 (1809+) / 11 | WinUI `core/modern/modern.exe` |
+| Legacy | x86 與 x64 | Windows Vista ~ 10 (1809 以前) | Win32 `core/legacy/legacy.exe` |
+| Relive | 僅 x86 | Windows 2000 / XP | Win32 `core/relive.exe` |
+
+> Developer／Insider 版本未經詳細測試，並非主要開發目標。基本功能應可正常運作，但不保證完整。
+
+## 預覽
+
+| Modern | Legacy | Relive |
+| :---: | :---: | :---: |
+| <img src="preview/Modern.png" width="380" alt="Modern 預覽" /> | <img src="preview/Legacy.png" width="300" alt="Legacy 預覽" /> | <img src="preview/Relive.png" width="260" alt="Relive 預覽" /> |
+
+## 執行
+
+請至 Releases 下載。
+
+> Windows 11，以及 Windows 2000 ~ Windows 10 (1809 以前)：
+> 直接下載 `CEA_x.xx.zip` 即可。
+
+> Windows 10 (1809+)：
+> 建議使用 `CEA_x.xx_runtime.zip`，或手動安裝 `Windows App Runtime 2.x（MSIX 套件 ≥ 2.7.2.0）`。
+
+執行 `CEA.exe`，三線共用 `config.ini`。
+
+- `CEA.exe -modern` — 強制使用 WinUI 3
+- `CEA.exe -win32` — 強制使用 Legacy 前端
+- `CEA.exe -relive` — 強制使用 Relive 前端
+
+## 建置
+
+需要 CMake 4.3+、Ninja、MinGW-w64（x86_64 與 i686），以及 MSVC＋Windows App SDK（供 WinUI 3 使用）。
+
+```bash
+./build.sh                                # Debug，全部目標（Git Bash）
+./build.sh --target Modern --config Release
+./build.sh --target Final                 # Release 發行包 -> releases/
+```
+
+Windows PowerShell 可執行 `.\build.ps1 -Target Final`。
+
+## 目錄
+
+- `src/core/` — 共用 C++11 核心
+- `src/win32/`、`src/relive/`、`src/launcher/` — 原生應用層
+- `modern/CEA_modern/` — WinUI 3 XAML 前端
+- `resources/` — 內嵌語系、圖示、頭像與致謝名單（`RCDATA`）
+
+## 貢獻
+
+歡迎提交 Pull Request 參與貢獻；如需新增或更新翻譯，也歡迎透過 Pull Request 提交。
+如需除錯譯文，請在 `CEA.exe` 旁建立 `lang` 資料夾並放入 `xx-XX.json`；外置檔案優先於內嵌語系，發行包不含 `lang`。
+
+## 授權
+
+自行撰寫的程式碼採 [MIT License](LICENSE)。
+
+本專案為重寫，上游僅作為行為規格參考。

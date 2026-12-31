@@ -1,0 +1,14 @@
+<toast launch="action=viewPhoto&amp;photoId=92187">
+<visual>
+<binding template="ToastGeneric">
+<image placement="appLogoOverride" hint-crop="circle" src="file://%EXEPATH%\66.jpg"/>
+<text>Adam Wilson tagged you in a photo</text>
+<text>On top of McClellan Butte - with Andrew Bares</text>
+<image src="file://%EXEPATH%\202.jpg"/>
+</binding>
+</visual>
+<actions>
+<action content="Like" arguments="likePhoto&amp;photoId=92187"/>
+<action content="Comment" arguments="action=commentPhoto&amp;photoId=92187"/>
+</actions>
+</toast>
