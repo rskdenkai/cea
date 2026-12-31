@@ -19,7 +19,6 @@ namespace {
 
 const unsigned int kTrayId = 2;
 const wchar_t kTrayClass[] = L"CEA_DesktopIconTrayHost";
-// Only the Modern (Win10/11) frontend enables Wallpaper Engine layer handling.
 bool g_wallpaper_engine_compat = false;
 
 bool NotifyIcon(HWND host, DWORD action, HICON icon) {
@@ -52,7 +51,6 @@ bool IsShellWindowClass(const wchar_t* name) {
   return false;
 }
 
-// Wallpaper Engine's desktop layer is not an app window; treat it as shell UI.
 bool IsWallpaperWindowClass(const wchar_t* name) {
   wchar_t lower[96] = {0};
   for (int i = 0; i < 95 && name[i]; ++i) {
@@ -101,8 +99,6 @@ BOOL CALLBACK EnumOwnWindows(HWND hwnd, LPARAM param) {
   return TRUE;
 }
 
-// CaptureDesktopIconsTransparent skips our own PID when minimizing windows, leaving CEA dialogs on screen.
-// Hide this process's visible top-level windows for the capture and restore them afterwards.
 std::vector<OwnWindow> HideOwnWindows(std::string* diagnostic) {
   std::vector<OwnWindow> list;
   ::EnumWindows(&EnumOwnWindows, reinterpret_cast<LPARAM>(&list));
@@ -217,11 +213,9 @@ Status CaptureDesktopIconsWithTray(void* app_window, void* app_icon,
                          wc.hInstance, 0);
   if (host) added = NotifyIcon(host, NIM_ADD, static_cast<HICON>(app_icon));
 
-  // A bubble from our own notification is a shell popup; clear it explicitly before grabbing.
   DismissOwnBalloons();
   if (window) ::ShowWindow(window, SW_HIDE);
   const std::vector<OwnWindow> own_windows = HideOwnWindows(diagnostic);
-  // No Win+D toggle: the capture minimizes/restores windows itself and needs the normal Progman/WorkerW z-order.
   WaitUntilDesktopClear(window, delay_ms, diagnostic);
 
   DesktopIconCaptureResult result;

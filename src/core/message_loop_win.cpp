@@ -21,7 +21,6 @@ HotkeyCallback g_hook_callback = 0;
 void* g_hook_context = 0;
 HotkeyCombo g_hook_combo;
 
-// RegisterHotKey cannot reliably deliver VK_SNAPSHOT; use a low-level keyboard hook.
 bool ModifiersMatch(const HotkeyCombo& combo) {
   const bool alt = (::GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
   const bool ctrl = (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;

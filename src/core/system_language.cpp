@@ -45,13 +45,11 @@ std::wstring FirstInstalledFace(const wchar_t* const* faces) {
   return std::wstring();
 }
 
-// ISO 15924 scripts whose Unicode bidi class is R or AL.
 const char* const kRtlScripts[] = {
     "Arab", "Hebr", "Syrc", "Nkoo", "Thaa", "Adlm", "Mand", "Mend",
     "Phnx", "Samr", "Nbat", "Palm", "Armi", "Prti", "Phli", "Elym",
     "Chor", "Yezi", "Ougr", "Rohg", "Sogd", "Khar", "Lydi", "Hatran",
     0};
-// Languages that are RTL regardless of the script reported by NLS.
 const char* const kRtlLanguages[] = {
     "ar", "he", "iw", "fa", "ur", "ps", "sd", "ug", "yi", "dv", "syr",
     "nqo", "ckb", "qps", 0};
@@ -83,7 +81,6 @@ bool InTable(const std::string& token, const char* const* table) {
   return false;
 }
 
-// Splits a BCP-47 style name into language and script/region tokens.
 std::vector<std::string> Tokenize(const std::string& code) {
   std::vector<std::string> out;
   std::string cur;
@@ -121,10 +118,8 @@ GetLocaleInfoExFn NlsLocaleInfoEx() {
 
 bool NlsRtl(GetLocaleInfoExFn fn, const wchar_t* name) {
   wchar_t buf[160] = {0};
-  // LOCALE_IREADINGLAYOUT: 1 is right-to-left, 2/3 are vertical layouts.
   bool rtl = fn(name, 0x00000070, buf, 160) != 0 && buf[0] == L'1';
   buf[0] = 0;
-  // LOCALE_SSCRIPTS covers constructed names such as ff-Adlm that report 0.
   if (!rtl && fn(name, 0x0000006C, buf, 160) != 0) {
     std::string scripts = WideToUtf8(std::wstring(buf));
     std::size_t begin = 0;
@@ -140,7 +135,7 @@ bool NlsRtl(GetLocaleInfoExFn fn, const wchar_t* name) {
   return rtl;
 }
 
-}  // namespace
+}
 
 bool IsRtlLanguage(const std::string& code) {
   const bool system = code.empty() || code == "auto";
@@ -151,8 +146,6 @@ bool IsRtlLanguage(const std::string& code) {
     // LOCALE_NAME_USER_DEFAULT is L"!"; the macro needs _WIN32_WINNT >= 0x600.
     const wchar_t* locale = system ? L"!" : name.c_str();
     if (NlsRtl(fn, locale)) return true;
-    // A valid explicit name that NLS knows is authoritative; otherwise the
-    // static table covers new or constructed tags on older Windows builds.
     if (!system && fn(locale, 0x0000005C /* LOCALE_SNAME */, 0, 0) != 0)
       return false;
   }
@@ -204,7 +197,6 @@ std::wstring UiFontFace(const std::string& language,
   } else if (code == "ko-KR") {
     chain = kKorean;
   }
-  // en-US and unknown codes keep the OS default (Segoe UI / DEFAULT_GUI_FONT).
   return chain ? FirstInstalledFace(chain) : std::wstring();
 }
 
@@ -215,12 +207,8 @@ std::string UiFontFamilyList(const std::string& language,
   const std::wstring western = Utf8ToWide(fallback);
   if (primary.empty()) return WideToUtf8(western);
   const std::string face = WideToUtf8(primary);
-  // Never repeat the same face; XAML would just try it twice.
   if (fallback.empty() || western == primary ||
       (!preferred.empty() && fallback == preferred)) return face;
-  // Microsoft.UI.Xaml.Media.FontFamily: comma-separated fallback chain. The
-  // locale UI font already covers Latin glyphs; Segoe UI (or another Western
-  // face from the language file) supplies symbols and rare characters.
   return face + ", " + fallback;
 }
 

@@ -64,7 +64,6 @@ AppPaths ResolveAppPaths(std::string* diagnostic) {
     cursor = up;
   }
 
-  // config.ini always lives in the program root (next to CEA.exe), so walk up from exe_dir instead of assuming one level up.
   std::string program_root = paths.exe_dir;
   for (std::size_t i = 0; i < roots.size(); ++i) {
     if (FileExists(JoinPath(roots[i], "CEA.exe"))) {
@@ -74,7 +73,6 @@ AppPaths ResolveAppPaths(std::string* diagnostic) {
   }
   paths.config_path = JoinPath(program_root, "config.ini");
 
-  // Loose locales override the embedded RCDATA tables when lang\ exists.
   if (ExternalLocaleEnabled()) {
     paths.external_locale_root = JoinPath(program_root, "lang");
     Note(diagnostic, "external locale root: " + paths.external_locale_root);

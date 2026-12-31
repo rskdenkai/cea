@@ -1,4 +1,3 @@
-# Bash entry point for build.ps1: ./build.sh [--target ...] [--config Debug|Release].
 # Relive / the x86 launcher need CEA_MINGW32_ROOT.
 set -euo pipefail
 

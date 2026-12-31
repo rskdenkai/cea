@@ -1,6 +1,3 @@
-// privilegehost.exe is a GUI-less elevation broker. It starts the elevated
-// Legacy front end only after the retiring instance has fully exited, so the
-// handoff can never leave two visible windows. CEA must pass the host flag.
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -65,7 +62,6 @@ std::wstring LeafName(const std::wstring& path) {
   return leaf;
 }
 
-// The retiring PID must belong to CEA; an already exited predecessor is fine.
 bool ProcessIsCea(unsigned long pid) {
   if (!pid) return false;
   HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

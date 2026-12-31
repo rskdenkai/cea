@@ -81,8 +81,6 @@ Microsoft::UI::Xaml::Duration FadeDuration() {
       std::chrono::milliseconds(180));
 }
 
-// Installed-app picker: classic apps come from the ARP uninstall keys, Store
-// apps from the deployment PackageManager (skip framework/resource packages).
 struct InstalledApp {
   std::wstring name;
   std::wstring icon;
@@ -293,8 +291,6 @@ std::string ReplaceToken(const std::string& text, const std::string& from,
   }
 }
 
-// Toast++ samples use %EXEPATH% for their bundled artwork; CEA ships that
-// artwork in core/modern/Assets/toast next to the front-end executable.
 std::string ExpandToastPresetPaths(const std::string& xml) {
   if (xml.find("%EXEPATH%") == std::string::npos) return xml;
   wchar_t module[MAX_PATH] = {0};
@@ -323,7 +319,6 @@ std::string FromHString(winrt::hstring const& text) {
 
 struct CeaVersion {
   int part[3] = {0, 0, 0};
-  // A missing suffix means final; letter tags come first, then "RC<n>".
   int suffix = 100;
 };
 
@@ -376,8 +371,6 @@ int CompareCeaVersion(const CeaVersion& a, const CeaVersion& b) {
   return 0;
 }
 
-// The releases endpoint is an array of objects; only top-level tag_name
-// matters, so scanning quoted values is enough and avoids a JSON dependency.
 std::string LatestReleaseTag(const std::string& json) {
   const std::string key = "\"tag_name\"";
   std::string best;
@@ -404,8 +397,6 @@ std::string LatestReleaseTag(const std::string& json) {
   return best;
 }
 
-// ContentDialog keeps a 184px minimum even without content; a title-only
-// prompt overrides that template resource so no blank band is shown.
 void MakeTitleOnlyDialog(Microsoft::UI::Xaml::Controls::ContentDialog const& dialog) {
   dialog.Resources().Insert(
       box_value(winrt::hstring(L"ContentDialogMinHeight")),
@@ -414,11 +405,9 @@ void MakeTitleOnlyDialog(Microsoft::UI::Xaml::Controls::ContentDialog const& dia
 
 std::vector<std::string> AvailableLanguageCodes(
     const std::string& locale_root) {
-  // Core gates loose JSON files to alpha/beta builds only.
   return cea::AvailableLocaleCodes(locale_root);
 }
 
-// Locale display names come from the "language" key of each locale JSON.
 std::string LanguageDisplayName(const std::string& code,
                                 const std::string& locale_root) {
   return cea::LocaleDisplayName(code, locale_root);
@@ -594,8 +583,6 @@ void RestoreMainWindow(HWND hwnd) {
   ::SetForegroundWindow(hwnd);
 }
 
-// A WinUI 3 context-menu window replaces the classic Win32 HMENU: dark rounded
-// surface, large Fluent glyphs and light dismiss, matching the app's own style.
 winrt::Microsoft::UI::Xaml::Window g_tray_menu_window = nullptr;
 winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer g_tray_anim_timer = nullptr;
 HWND g_tray_menu_hwnd = nullptr;
@@ -625,8 +612,6 @@ bool CursorOutsideTrayMenu(HWND hwnd) {
   return pt.x < r.left || pt.x >= r.right || pt.y < r.top || pt.y >= r.bottom;
 }
 
-// Light dismiss: the context-menu presenter loses its own dismissal once the
-// window is turned into a layered tool window, so own the focus/capture rules.
 LRESULT CALLBACK TrayMenuWndProc(HWND hwnd, UINT message, WPARAM wparam,
                                  LPARAM lparam) {
   if (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) {
@@ -649,8 +634,6 @@ LRESULT CALLBACK TrayMenuWndProc(HWND hwnd, UINT message, WPARAM wparam,
                            wparam, lparam);
 }
 
-// Move the whole menu window (surface included) upward while fading it in.
-// A content-level transform would be clipped to the fixed window rectangle.
 void AnimateTrayMenuIn(HWND menu_hwnd, int x, int y, int rise_px) {
   if (g_tray_anim_timer) {
     try { g_tray_anim_timer.Stop(); } catch (...) {}
@@ -671,8 +654,6 @@ void AnimateTrayMenuIn(HWND menu_hwnd, int x, int y, int rise_px) {
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>();
     if (!::IsWindow(menu_hwnd)) { self.Stop(); return; }
     const auto now = std::chrono::steady_clock::now();
-    // XAML composes its first frame after Activate. Raising alpha before that
-    // flashes an empty rounded frame, so stay fully transparent until Loaded.
     if (!g_tray_menu_content_ready.load() &&
         std::chrono::duration<double>(now - enqueued).count() < 0.5) {
       ::SetLayeredWindowAttributes(menu_hwnd, RGB(0, 0, 0), 0,
@@ -707,7 +688,6 @@ void AnimateTrayMenuIn(HWND menu_hwnd, int x, int y, int rise_px) {
 }
 
 void ShowWinuiTrayMenu(HWND hwnd) {
-  // Only one menu may be alive; a repeated right click recalls it once.
   g_tray_menu_content_ready.store(false);
   if (g_tray_menu_window) {
     try { g_tray_menu_window.Close(); } catch (...) {}
@@ -784,8 +764,6 @@ void ShowWinuiTrayMenu(HWND hwnd) {
   surface.CornerRadius(make_radius(6));
   surface.Child(rows);
   surface.Loaded([](auto&&, auto&&) {
-    // One more dispatcher turn lets the first composed frame reach the screen
-    // before the fade-in raises alpha.
     auto queue =
         winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
     if (queue) {
@@ -809,8 +787,6 @@ void ShowWinuiTrayMenu(HWND hwnd) {
   auto app_window = window.AppWindow();
   auto presenter = Windowing::OverlappedPresenter::CreateForContextMenu();
   app_window.SetPresenter(presenter);
-  // A WinUI Window is an app window by default and shows up in the taskbar and
-  // Alt-Tab. A tray menu must stay a tool window.
   HWND menu_hwnd = winrt::Microsoft::UI::GetWindowFromWindowId(app_window.Id());
   if (menu_hwnd) {
     g_tray_menu_hwnd = menu_hwnd;
@@ -821,8 +797,6 @@ void ShowWinuiTrayMenu(HWND hwnd) {
     ex |= WS_EX_TOOLWINDOW | WS_EX_LAYERED;
     ex &= ~WS_EX_APPWINDOW;
     ::SetWindowLongW(menu_hwnd, GWL_EXSTYLE, ex);
-    // Start fully transparent so activating the window never flashes a black
-    // frame; the animation raises alpha together with the position.
     ::SetLayeredWindowAttributes(menu_hwnd, RGB(0, 0, 0), 0,
                                 LWA_COLORKEY | LWA_ALPHA);
     ::SetWindowPos(menu_hwnd, 0, 0, 0, 0, 0,
@@ -835,15 +809,12 @@ void ShowWinuiTrayMenu(HWND hwnd) {
   if (dc) ::ReleaseDC(0, dc);
   const int scale = dpi > 0 ? dpi : 96;
   winrt::Windows::Graphics::SizeInt32 size;
-  // ~114x79 physical pixels at 125% DPI, matching the reference tray menu.
   const int menu_h = ::MulDiv(64, scale, 96);
   const int rise_px = ::MulDiv(20, scale, 96);
   size.Width = ::MulDiv(92, scale, 96);
   size.Height = menu_h;
   app_window.Resize(size);
 
-  // Clamp to the work area of the monitor holding the tray icon so the taskbar
-  // never covers the menu. Prefer opening upward from the cursor, like the shell.
   POINT pt = {0, 0};
   ::GetCursorPos(&pt);
   RECT work = {0, 0, ::GetSystemMetrics(SM_CXSCREEN),
@@ -868,8 +839,6 @@ void ShowWinuiTrayMenu(HWND hwnd) {
     ::SetWindowLongW(menu_hwnd, GWL_EXSTYLE, ex);
     ::SetWindowPos(menu_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    // Capture routes clicks outside the menu back here for light dismiss while
-    // clicks inside still reach the XAML buttons unchanged.
     ::SetCapture(menu_hwnd);
   }
 
@@ -1248,7 +1217,6 @@ LRESULT CALLBACK DialogWindowProc(HWND hwnd, UINT message, WPARAM wparam,
                            message, wparam, lparam);
 }
 
-// Non-exempt dropdowns are locale-sorted; keep the permutation so config indices stay stable.
 std::map<std::string, std::vector<int>>& ComboOrders() {
   static std::map<std::string, std::vector<int>> orders;
   return orders;
@@ -1304,8 +1272,6 @@ void FillCombo(ComboBox const& combo, std::vector<winrt::hstring> const& items) 
     for (auto ch : text) if (!std::iswdigit(ch)) numeric = false;
   }
   const bool sortable = ComboSortable(name) && !numeric && items.size() > 1;
-  // Auto / None / Default / Follow-system entries are pinned ahead of the
-  // locale-sorted part in every combo, regardless of its exemption list.
   std::vector<int> pinned, rest;
   for (std::size_t i = 0; i < order.size(); ++i) {
     const int index = order[i];
@@ -1341,7 +1307,6 @@ void FillCombo(ComboBox const& combo, std::vector<winrt::hstring> const& items) 
                           ? selected : 0);
 }
 
-// Headers are separate TextBlocks with FontStyle Normal; only the input turns italic.
 TextBlock MakeHeader(winrt::hstring const& text) {
   TextBlock header;
   header.Text(text);
@@ -1477,7 +1442,6 @@ MainWindow::MainWindow() {
     }
   });
   initializing_ = false;
-  // An in-app elevation restart asks for the page the button was pressed on.
   const wchar_t* cmd = ::GetCommandLineW();
   const wchar_t* resume = cmd ? ::wcsstr(cmd, L"--cea-page=") : nullptr;
   if (resume && ::wcsncmp(resume + 11, L"uac", 3) == 0) {
@@ -1672,8 +1636,6 @@ std::string MainWindow::LanguageCodeAt(int index) const {
 }
 
 void MainWindow::RebuildLanguageCombo() {
-  // Clearing Items fires SelectionChanged; without suppression that handler
-  // reloads the language, calls ApplyTexts() and recurses back into here.
   const bool previous = suppress_events_;
   suppress_events_ = true;
   std::vector<std::string> codes = AvailableLanguageCodes(locale_root_);
@@ -1692,7 +1654,6 @@ void MainWindow::RebuildLanguageCombo() {
     item.Content(box_value(ToHString(i == 0
         ? locale_.Get(cea::keys::kSettingsFollowSystem)
         : LanguageDisplayName(language_codes_[i], locale_root_))));
-    // Each language name is rendered in its own script direction.
     const bool rtl = i == 0 ? ui_rtl : cea::IsRtlLanguage(language_codes_[i]);
     item.FlowDirection(rtl ? FlowDirection::RightToLeft
                            : FlowDirection::LeftToRight);
@@ -1706,7 +1667,6 @@ bool MainWindow::LoadLanguage(std::string const& lang) {
   std::string err;
   const std::string path = cea::JoinPath(locale_root_, cea::LocaleFileName(lang));
   if (!locale_.LoadFromFile(path, &err)) return false;
-  // Win32 accelerator markers ("&A") have no meaning in XAML.
   locale_.StripAccelerators();
   config_.language = lang;
   return true;
@@ -1718,9 +1678,6 @@ void MainWindow::ApplyCustomNameVisibility() {
 }
 
 void MainWindow::ApplyUiFont() {
-  // Follow the language's native UI font (Microsoft YaHei / JhengHei / Yu Gothic).
-  // An empty face keeps the WinUI default; explicit FontIcon/Consolas families
-  // on individual controls are untouched by the inherited root setting.
   const std::string list = config_.system_font ? std::string() :
       cea::UiFontFamilyList(config_.language, locale_.Get("font"),
                             locale_.Get("font-fallback"));
@@ -1729,8 +1686,6 @@ void MainWindow::ApplyUiFont() {
     StatusText().ClearValue(TextBlock::FontFamilyProperty());
     return;
   }
-  // NavigationView is a Control: FontFamily is inherited by everything inside
-  // it. The status strip sits outside it, so set its TextBlock explicitly.
   const FontFamily family(winrt::hstring(cea::Utf8ToWide(list)));
   NavView().FontFamily(family);
   StatusText().FontFamily(family);
@@ -1834,7 +1789,6 @@ void MainWindow::ApplyTexts() {
   UacAdminHintText().Text(ToHString(locale_.Get(cea::keys::kUacPageAdminHint)));
   BtnUacRestartAdmin().Content(
       box_value(ToHString(locale_.Get(cea::keys::kWindowRestartElevated))));
-  // Only show the elevation hint when the certificate cannot be trusted silently.
   UpdateUacAdminHint();
   FillCombo(UacSignCombo(), LocalizedItems(locale_, {
       cea::keys::kUacPageUnsigned, cea::keys::kUacPageSigned}));
@@ -1925,8 +1879,8 @@ void MainWindow::ApplyTexts() {
   ShotOptionsHeader().Text(ToHString(locale_.Get(cea::keys::kSettingsShotOptions)));
   SetHeader(OutputDirBox(), ToHString(locale_.Get(cea::keys::kSettingsOutputDir)));
   BtnBrowseOutput().Content(box_value(ToHString(locale_.Get(cea::keys::kButtonBrowse))));
-  ExperimentalSortCheck().Content(box_value(
-      ToHString(locale_.Get(cea::keys::kSettingsExperimentalSort))));
+  SortCheck().Content(box_value(
+      ToHString(locale_.Get(cea::keys::kSettingsSort))));
   CustomNameCheck().Content(box_value(
       ToHString(locale_.Get(cea::keys::kSettingsCustomFileName))));
   SetHeader(FileNamePatternBox(),
@@ -2139,8 +2093,6 @@ void MainWindow::ApplyTexts() {
   AboutContributorsHeader().Visibility(
       AboutContributorsList().Children().Size() > 0
           ? Visibility::Visible : Visibility::Collapsed);
-  // Every language/config refresh must settle the flow direction immediately;
-  // otherwise a queued SelectionChanged restores it only seconds later.
   ApplyRtlLayout();
   suppress_events_ = false;
 }
@@ -2162,7 +2114,6 @@ void MainWindow::FillCreditPanel(StackPanel const& panel,
     row.Spacing(10);
 
     Ellipse avatar;
-    // FlowDirection mirrors image brushes; portraits must keep their pixels.
     avatar.FlowDirection(FlowDirection::LeftToRight);
     avatar.Width(44);
     avatar.Height(44);
@@ -2264,7 +2215,7 @@ void MainWindow::SyncControlsFromConfig() {
   HotkeyCheck().IsChecked(config_.capture_mode == "hotkey");
   OutputDirBox().Text(ToHString(config_.output_dir));
   ConfirmExitCheck().IsChecked(config_.confirm_exit);
-  ExperimentalSortCheck().IsChecked(config_.experimental_file_sort);
+  SortCheck().IsChecked(config_.sort_by_source);
   LayoutDirectionCombo().SelectedIndex(
       static_cast<int>(cea::ConfigLayoutDirection(config_)));
   CustomNameCheck().IsChecked(config_.custom_file_name);
@@ -2439,8 +2390,8 @@ void MainWindow::ReadControlsToConfig() {
   config_.capture_mode = HotkeyCheck().IsChecked().GetBoolean() ? "hotkey" : "offline";
   config_.output_dir = FromHString(OutputDirBox().Text());
   config_.confirm_exit = ConfirmExitCheck().IsChecked().GetBoolean();
-  config_.experimental_file_sort =
-      ExperimentalSortCheck().IsChecked().GetBoolean();
+  config_.sort_by_source =
+      SortCheck().IsChecked().GetBoolean();
   if (LayoutDirectionCombo().Items().Size() == 3) {
     const int direction = LayoutDirectionCombo().SelectedIndex();
     config_.force_ltr = direction == cea::kLayoutForceLtr;
@@ -2469,7 +2420,6 @@ void MainWindow::ReadControlsToConfig() {
   }
 
   config_.toast.source = FromHString(ToastSourceBox().Text());
-  // User toast ids are restricted to CrazyErrorAsseter.*; CrazyErrorAsseterReg.Notify is reserved.
   config_.toast.aumid =
       cea::NormalizeUserAumid(FromHString(ToastAumidBox().Text()));
   config_.toast.attribution = FromHString(ToastAttributionBox().Text());
@@ -2503,7 +2453,6 @@ void MainWindow::ReadControlsToConfig() {
   config_.toast.progress_status = FromHString(ToastProgressStatusBox().Text());
   config_.toast.launch = FromHString(ToastLaunchBox().Text());
   const std::string toast_xml_text = FromHString(ToastXmlBox().Text());
-  // The pre-filled preset XML is a starting point, not user-owned custom XML.
   config_.toast_xml = toast_xml_text == auto_toast_xml_ ? "" : toast_xml_text;
 
   if (title_field_is_program_)
@@ -3052,7 +3001,6 @@ winrt::hstring MainWindow::DefaultTextFor(TextBox const& box) {
 }
 
 bool MainWindow::IsPresetValue(TextBox const& box) {
-  // Compare by x:Name: VisualTreeHelper projections are not pointer-comparable to XAML accessors.
   if (HStringWide(box.Name()) == L"DialogFontSizeBox") {
     const std::string text = FromHString(box.Text());
     return text.empty() || text == "0" ||
@@ -3096,8 +3044,6 @@ void MainWindow::AttachResetButtons() {
     const bool compact =
         box.HorizontalAlignment() == HorizontalAlignment::Left;
     if (compact) wrap.HorizontalAlignment(HorizontalAlignment::Left);
-    // The reset button gets its own column. Overlaying it on the TextBox
-    // collides with the built-in clear ("x") button on WinUI 3.
     wrap.ColumnSpacing(4);
     ColumnDefinition star;
     ColumnDefinition auto_column;
@@ -3162,7 +3108,6 @@ void MainWindow::AttachResetButtons() {
     update();
   }
   NormalizeHeaders(RootGrid());
-  // WinUI reapplies the TextBox template after layout, resetting FontStyle; re-assert after the dispatcher settles.
   ui_queue_.TryEnqueue([this]() {
     try { ApplyDefaultFontStyles(); } catch (...) {}
   });
@@ -3253,12 +3198,10 @@ void MainWindow::ShowNameHint(bool desktop) {
   name_hint_desktop_ = desktop;
   NameHintAvailableText().Text(ToHString(locale_.Format(
       cea::keys::kSettingsNameHintAvailable,
-      locale_.Get(desktop ? cea::keys::kSettingsNameVarsDesktop
-                          : cea::keys::kSettingsNameVarsWindow))));
+      desktop ? cea::kNameVarsDesktop : cea::kNameVarsWindow)));
   NameHintRequiredText().Text(ToHString(locale_.Format(
       cea::keys::kSettingsNameHintRequired,
-      locale_.Get(desktop ? cea::keys::kSettingsNameRequiredDesktop
-                          : cea::keys::kSettingsNameRequiredWindow))));
+      desktop ? cea::kNameRequiredDesktop : cea::kNameRequiredWindow)));
   RefreshNameHintDetail();
   if (!name_hint_timer_) {
     name_hint_timer_ = Microsoft::UI::Xaml::DispatcherTimer();
@@ -3578,7 +3521,6 @@ void MainWindow::ApplySpecialVisibility() {
     option_boxes[static_cast<std::size_t>(i)].Visibility(
         i < count ? Visibility::Visible : Visibility::Collapsed);
   }
-  // Attach reset glyphs once the collapsed special panels are first realized.
   if (special && !special_reset_done_) {
     special_reset_done_ = true;
     const auto queue = ui_queue_;
@@ -3601,8 +3543,6 @@ void MainWindow::ApplyDialogModeVisibility() {
   const bool stopped = special_mode && config_.special_type == "stopped";
   const Visibility generic_fields =
       special_mode && !stopped ? Visibility::Collapsed : Visibility::Visible;
-  // WinUI content dialogs ignore icon and header-bar tweaks, and each field
-  // only exists when its matching visibility checkbox is checked.
   auto field_visibility = [&](auto const& box) {
     if (winui_mode && !box.IsChecked().GetBoolean())
       return Visibility::Collapsed;
@@ -3736,7 +3676,6 @@ void MainWindow::ApplyDelayAutoPlaceholder() {
       Windows::UI::ColorHelper::FromArgb(255, 150, 150, 150)));
 }
 
-// Font size 0 shows a grey italic "Default" placeholder.
 void MainWindow::ApplyFontSizeAutoPlaceholder() {
   const std::string text = FromHString(DialogFontSizeBox().Text());
   const std::string placeholder =
@@ -3850,9 +3789,6 @@ void MainWindow::ShowPageTag(winrt::hstring const& tag) {
 void MainWindow::OnContentScrollSizeChanged(
     winrt::Windows::Foundation::IInspectable const&,
     winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&) {
-  // The ScrollViewer gives infinite height; the about card needs an explicit
-  // minimum height. Subtract the page grid's top/bottom margin so a short about
-  // page exactly fills the viewport without a scrollbar.
   const double available = ContentScroll().ViewportHeight() - 32.0;
   PageAbout().MinHeight(available > 0 ? available : 0.0);
 }
@@ -3938,12 +3874,8 @@ void MainWindow::OnBrowseUacIconClick(
 }
 
 void MainWindow::ApplyAnimationSettings() {
-  // RepositionThemeTransition used to make freshly shown controls slide in from
-  // the top of the page. Page-level entrances and opacity fades are smoother.
 }
 
-// Windows Settings style entrance: the whole page (every element at once)
-// rises a few pixels while fading in.
 void MainWindow::AnimatePageEntrance(
     Microsoft::UI::Xaml::FrameworkElement const& page) {
   if (!page || initializing_ || !config_.enable_animations) return;
@@ -3955,11 +3887,6 @@ void MainWindow::AnimatePageEntrance(
   page.RenderTransform(transform);
   page.Opacity(0);
   Storyboard board;
-  // Fluent "Page refresh" (EntranceNavigationTransitionInfo) is a slide-up
-  // plus fade-in with decelerate easing. Microsoft's motion docs give
-  // ControlNormalAnimationDuration = 250ms and cubic-bezier(0,0,0,1) for
-  // entering content; the shorter fade keeps text readable while the page
-  // settles instead of snapping into place.
   CubicEase ease;
   ease.EasingMode(EasingMode::EaseOut);
   DoubleAnimation rise;
@@ -4255,8 +4182,6 @@ void MainWindow::OnPickAppClick(winrt::Windows::Foundation::IInspectable const&,
   ApplyIconFollowPlaceholder();
 }
 
-// Selecting an installed app pre-fills the source name, app icon and the first
-// toast image so the live XML immediately carries that app's identity.
 void MainWindow::OnToastAppListChanged(
     winrt::Windows::Foundation::IInspectable const&,
     Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&) {
@@ -4283,8 +4208,6 @@ void MainWindow::OnToastAppListChanged(
   if (aumid == L"CrazyErrorAsseter.") aumid += L"App";
   ToastAumidBox().Text(ToHString(cea::WideToUtf8(aumid)));
   const std::string icon = cea::WideToUtf8(app.icon);
-  // Always replace the previous app's icon: keeping the old path is what made
-  // every later selection show the first app's artwork.
   config_.toast.app_path = icon;
   ToastIconBox().Text(ToHString(icon));
   ToastImage1Box().Text(ToHString(icon));
@@ -4422,9 +4345,6 @@ void MainWindow::OnExportToastXmlClick(winrt::Windows::Foundation::IInspectable 
 void MainWindow::OnPreviewToastClick(winrt::Windows::Foundation::IInspectable const&,
                                      RoutedEventArgs const&) {
   ReadControlsToConfig();
-  // Clear leftover CrazyErrorAsseter.* identities on every generation. Only a
-  // disposable auto id is rotated: a custom app id selected from the installed
-  // apps list belongs to the user and must reach the notifier unchanged.
   std::string diag;
   cea::UnregisterUserAppIdentities(&diag);
   cea::ToastRegions regions = EffectiveToastRegions(config_, locale_);
@@ -4463,7 +4383,6 @@ void MainWindow::OnPreviewToastClick(winrt::Windows::Foundation::IInspectable co
     winrt::Windows::Data::Xml::Dom::XmlDocument doc;
     doc.LoadXml(ToHString(xml));
     winrt::Windows::UI::Notifications::ToastNotification toast(doc);
-    // A unique tag stops Windows from coalescing / suppressing repeated identical toasts.
     static unsigned long long sequence = 0;
     toast.Tag(ToHString(std::to_string(::GetTickCount64()) + "-" +
                         std::to_string(++sequence)));
@@ -4471,14 +4390,12 @@ void MainWindow::OnPreviewToastClick(winrt::Windows::Foundation::IInspectable co
     auto notifier =
         winrt::Windows::UI::Notifications::ToastNotificationManager::CreateToastNotifier(
             ToHString(regions.aumid));
-    // Setting() can lag right after an identity is registered; log it but still Show.
     if (notifier.Setting() !=
         winrt::Windows::UI::Notifications::NotificationSetting::Enabled) {
       AppendLog(locale_.Get(cea::keys::kLogErrorToastUnavailable));
     }
     notifier.Show(toast);
   } catch (...) {
-    // A freshly registered identity can fail the first Show; retry with a new notifier.
     try {
       winrt::Windows::Data::Xml::Dom::XmlDocument doc;
       doc.LoadXml(ToHString(xml));
@@ -4519,8 +4436,6 @@ void MainWindow::OnToastPresetChanged(
   RefreshAutoToastXml();
 }
 
-// Wire every Toast input to a live XML refresh. XAML only handles a handful of
-// events, so walking the page tree keeps the generated XML in sync with edits.
 void MainWindow::AttachToastLiveEvents() {
   auto refresh = [this]() {
     if (initializing_ || suppress_events_) return;
@@ -4557,9 +4472,6 @@ void MainWindow::AttachToastLiveEvents() {
   walk(PageToast());
 }
 
-// Keep the XML box populated with the XML that the current preset / fields
-// generate. UI edits always win: generated values are patched into the preset,
-// and the preset text is never copied back into the controls.
 namespace {
 
 void ReplaceTextNode(std::string* xml, int nth, const std::string& value) {
@@ -4603,7 +4515,7 @@ void ReplaceToastAttribute(std::string* xml, const char* name,
   xml->insert(gt, " " + key + EscapeXml(value) + "\"");
 }
 
-}  // namespace
+}
 
 void MainWindow::RefreshAutoToastXml() {
   const int index = ComboSourceIndex(ToastPresetCombo(),
@@ -4639,8 +4551,6 @@ void MainWindow::ApplyToastControlAvailability() {
   BtnExportXml().IsEnabled(has_xml);
   ToastAttributionBox().IsEnabled(
       ToastShowAttributionCheck().IsChecked().GetBoolean());
-  // Presets decide which advanced nodes exist; in Auto mode every field can
-  // generate its node, so nothing is greyed out there.
   const bool auto_xml = ComboSourceIndex(ToastPresetCombo(),
       ToastPresetCombo().SelectedIndex()) <= 0;
   const bool selection = xml.find("<input") != std::string::npos;
@@ -5089,7 +4999,6 @@ void MainWindow::OnLanguageChanged(
     SelectionChangedEventArgs const&) {
   if (initializing_ || suppress_events_) return;
   const std::string lang = LanguageCodeAt(LanguageCombo().SelectedIndex());
-  // A list refresh can raise a queued SelectionChanged for the unchanged item.
   if (lang == config_.language) return;
   ReadControlsToConfig();
   if (!LoadLanguage(lang)) {

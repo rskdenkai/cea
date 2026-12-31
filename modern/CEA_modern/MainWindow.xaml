@@ -86,8 +86,6 @@
             <ScrollViewer x:Name="ContentScroll" Padding="24,0,24,0"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           SizeChanged="OnContentScrollSizeChanged">
-                <!-- Top inset is content margin, not ScrollViewer padding: it scrolls
-                     away with the page instead of leaving a fixed blank strip. -->
                 <Grid Margin="0,24,0,8">
                     <StackPanel x:Name="PageHome" Spacing="12" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="6">
@@ -608,7 +606,7 @@
                                     <TextBox x:Name="OutputDirBox" Grid.Column="0" Header="Capture folder" HorizontalAlignment="Stretch"/>
                                     <Button x:Name="BtnBrowseOutput" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseOutputClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
                                 </Grid>
-                                <CheckBox x:Name="ExperimentalSortCheck" Content="" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <CheckBox x:Name="SortCheck" Content="" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
                                 <CheckBox x:Name="CustomNameCheck" Content="" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
                                 <StackPanel x:Name="CustomNamePanel" Visibility="Collapsed" Spacing="8">
                                     <Grid ColumnSpacing="8">

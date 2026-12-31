@@ -7,7 +7,6 @@
 
 namespace cea {
 
-// Pure C++11, no zlib / libpng / Win32 dependency.
 bool WritePngRgba(const std::string& path, const RgbaImage& image,
                   std::string* error);
 

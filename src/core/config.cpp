@@ -27,7 +27,6 @@ std::string Trim(const std::string& s) {
   return s.substr(b, e - b);
 }
 
-// config.ini is line based; XML payloads keep newlines escaped as \\n.
 std::string EscapeConfigText(const std::string& text) {
   std::string out;
   for (std::size_t i = 0; i < text.size(); ++i) {
@@ -65,7 +64,6 @@ int ParseInt(const std::string& value, int fallback) {
   return static_cast<int>(parsed);
 }
 
-// config.ini is line based; multiline blue-screen text uses "\n" escapes.
 std::string UnescapeNewlines(const std::string& s) {
   std::string out;
   for (std::string::size_type i = 0; i < s.size(); ++i) {
@@ -78,7 +76,6 @@ std::string UnescapeNewlines(const std::string& s) {
 }
 
 std::string EscapeNewlines(const std::string& s) {
-  // WinUI TextBox uses CR and Win32 EDIT uses CRLF; both must become the same "\n" escape.
   std::string out;
   for (std::string::size_type i = 0; i < s.size(); ++i) {
     if (s[i] == '\r') {
@@ -176,8 +173,8 @@ void ApplyLine(AppConfig* config, const std::string& line) {
   else if (key == "dark_mode")        config->dark_mode = value;
   else if (key == "show_log")
       config->show_log = ParseBool(value, config->show_log);
-  else if (key == "experimental_file_sort")
-      config->experimental_file_sort = ParseBool(value, config->experimental_file_sort);
+  else if (key == "sort_by_source" || key == "experimental_file_sort")
+      config->sort_by_source = ParseBool(value, config->sort_by_source);
   else if (key == "custom_file_name")
       config->custom_file_name = ParseBool(value, config->custom_file_name);
   else if (key == "file_name_pattern") config->file_name_pattern = value;
@@ -345,7 +342,7 @@ AppConfig::AppConfig()
       white_image(""), black_image(""), output_name("CEA"),
       crop_transparent(true), pad_even(true),
       ui_backend("win32"), dark_mode("auto"), show_log(true),
-      experimental_file_sort(false), custom_file_name(false),
+      sort_by_source(false), custom_file_name(false),
       file_name_pattern("%AppName%_%index%"),
       desktop_name_pattern("desktop_%part%.png"),
       file_name_time_format("YYYYMMDD_HHMMSS"),
@@ -443,7 +440,7 @@ std::string SerializeConfig(const AppConfig& config) {
       << "ui_backend="       << config.ui_backend << "\n"
       << "dark_mode="        << config.dark_mode << "\n"
       << "show_log="         << (config.show_log ? "true" : "false") << "\n"
-      << "experimental_file_sort=" << (config.experimental_file_sort ? "true" : "false") << "\n"
+      << "sort_by_source=" << (config.sort_by_source ? "true" : "false") << "\n"
       << "custom_file_name=" << (config.custom_file_name ? "true" : "false") << "\n"
       << "file_name_pattern=" << config.file_name_pattern << "\n"
       << "desktop_name_pattern=" << config.desktop_name_pattern << "\n"
@@ -561,7 +558,6 @@ bool SaveConfig(const std::string& path, const AppConfig& config,
   return WriteTextFile(path, SerializeConfig(config), error);
 }
 
-// Templates carry only keys whose value differs from AppConfig defaults.
 std::string ExportTemplate(const AppConfig& config, const std::string& kind) {
   std::ostringstream out;
   out << "# CEA " << kind << " template\n";
@@ -581,7 +577,6 @@ std::string ExportTemplate(const AppConfig& config, const std::string& kind) {
   return out.str();
 }
 
-// Missing keys must fall back to defaults rather than keeping the previous template's values.
 void ResetTemplateKeys(AppConfig* config, const std::string& kind) {
   std::istringstream defaults(SerializeConfig(AppConfig()));
   std::string line;
@@ -725,7 +720,6 @@ bool IsSupportedLanguage(const std::string& language) {
   if (language == "auto" || EmbeddedAssetId(language + ".json") != 0) {
     return true;
   }
-  // A loose <root>\lang\xx-XX.json may add a new translation.
   if (!ExternalLocaleEnabled()) return false;
   const std::string::size_type dash = language.find('-');
   if (dash == std::string::npos || dash < 2 || dash > 3 ||

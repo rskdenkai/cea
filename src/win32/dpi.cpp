@@ -20,7 +20,6 @@ const int kProcessPerMonitorDpiAware = 2;
 
 typedef BOOL(WINAPI* FnSetProcessDPIAware)(VOID);
 
-// GetDpiForWindow needs Win10 1607+; static DllImport would fail on Win7/8/8.1.
 typedef UINT(WINAPI* FnGetDpiForWindow)(HWND);
 
 typedef HRESULT(WINAPI* FnGetDpiForMonitor)(HMONITOR, int, UINT*, UINT*);

@@ -49,7 +49,6 @@ bool IsSpace(char c) {
 void SkipSpace(const std::string& s, std::size_t* pos) {
   for (;;) {
     while (*pos < s.size() && IsSpace(s[*pos])) ++(*pos);
-    // Translator notes may sit between keys; skip them without breaking strict keys.
     if (*pos + 1 < s.size() && s[*pos] == '/' && s[*pos + 1] == '/') {
       while (*pos < s.size() && s[*pos] != '\n' && s[*pos] != '\r') ++(*pos);
       continue;
@@ -130,8 +129,6 @@ std::string ReplaceAll(const std::string& text, const std::string& from,
 LocaleTable::LocaleTable() {}
 
 bool LocaleTable::LoadFromFile(const std::string& path, std::string* error) {
-  // A present external file wins; a malformed one reports the error instead
-  // of silently hiding it behind the embedded copy.
   std::string json;
   std::string file_error;
   bool loaded = false;
@@ -237,7 +234,7 @@ void LocaleTable::StripAccelerators() {
     for (std::size_t i = 0; i < text.size(); ++i) {
       if (text[i] != '&') { out += text[i]; continue; }
       if (i + 1 < text.size() && text[i + 1] == '&') {
-        out += '&';  // "&&" is a literal ampersand on Win32.
+        out += '&';
         ++i;
       }
     }
@@ -282,7 +279,7 @@ struct ValueRange {
   std::size_t end;
 };
 
-}  // namespace
+}
 
 bool FillLocaleFromEnglish(const std::string& json,
                            const std::string& english_json,
@@ -344,7 +341,6 @@ bool FillLocaleFromEnglish(const std::string& json,
   }
   if (!out) return true;
   std::string result = json;
-  // Appending after the last value keeps all earlier replacement offsets valid.
   std::string extra;
   for (std::map<std::string, std::string>::const_iterator it =
            english.Entries().begin(); it != english.Entries().end(); ++it) {

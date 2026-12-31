@@ -23,7 +23,6 @@ namespace {
 
 bool SetStringValue(HKEY key, const wchar_t* name, const std::wstring& value) {
   if (value.empty()) {
-    // Remove stale values: skipping an empty string leaves the old name/icon cached.
     const LONG removed = ::RegDeleteValueW(key, name);
     return removed == ERROR_SUCCESS || removed == ERROR_FILE_NOT_FOUND;
   }
@@ -137,7 +136,6 @@ struct IcoDirEntry {
 };
 #pragma pack(pop)
 
-// The Win10 toast IconUri needs a real .ico; extract the exe/dll icon into a 32bpp DIB .ico.
 bool ExtractExeIconToIco(const std::wstring& exe_path, int icon_index,
                          std::wstring* out_ico_path) {
   const std::wstring cache_dir = IconCacheDirectory();
@@ -388,9 +386,6 @@ unsigned int UnregisterUserAppIdentities(std::string* diagnostic) {
     if (::RegDeleteKeyW(root, stale[i].c_str()) == ERROR_SUCCESS) ++removed;
   }
   ::RegCloseKey(root);
-  // The shell cache signature is no longer valid after the keys are deleted;
-  // otherwise re-registering the same id skips SHChangeNotify and keeps the old
-  // display name/icon cached for the rest of the session.
   g_last_identity_signature.clear();
   if (removed) ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
   if (diagnostic) {

@@ -5,7 +5,6 @@
 
 namespace cea {
 
-// C++11 result type; std::optional (C++17) is unavailable on the legacy chain.
 struct Status {
   bool ok;
   const char* error_key;

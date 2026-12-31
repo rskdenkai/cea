@@ -4,7 +4,6 @@
 #include <restrictederrorinfo.h>
 #include <hstring.h>
 
-// GetCurrentTime clashes with Storyboard::GetCurrentTime.
 #undef GetCurrentTime
 
 #include <winrt/Windows.Foundation.h>

@@ -10,7 +10,6 @@ struct AppPaths {
   std::string exe_dir;
   std::string base_dir;
   std::string locale_root;
-  // <program root>\lang, next to CEA.exe and config.ini.
   std::string external_locale_root;
   std::string res_root;
   std::string config_path;

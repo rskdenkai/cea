@@ -20,7 +20,6 @@ class DynamicLibrary {
 
   void* Ordinal(unsigned int ordinal) const;
 
-  // FARPROC to function pointer is implementation-defined; re-check when changing toolchains.
   template <typename Fn>
   Fn ProcAs(const char* proc_name) const {
     return reinterpret_cast<Fn>(Proc(proc_name));

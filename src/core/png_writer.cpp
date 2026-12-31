@@ -62,7 +62,6 @@ unsigned int Adler32(const Bytes& data) {
   return (b << 16) | a;
 }
 
-// 0x78 0x01: deflate, 32K window, no dictionary.
 Bytes MakeZlibStream(const Bytes& raw) {
   Bytes z;
   z.push_back(0x78);

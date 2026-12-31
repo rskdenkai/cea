@@ -44,7 +44,6 @@ struct BalloonContent {
   std::string icon_path;
   int icon_index;
   unsigned int duration_ms;
-  // Opened when the user clicks the balloon; used by the capture-done notification.
   std::string click_path;
   BalloonContent() : source_index(0), icon_index(0), duration_ms(0) {}
 };

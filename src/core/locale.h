@@ -17,7 +17,6 @@ class LocaleTable {
   bool Has(const char* key) const;
   std::string Get(const char* key) const;
 
-  // Missing or deliberately empty translations inherit the English text.
   void FillMissingFrom(const LocaleTable& fallback);
 
   std::string Format(const char* key, const std::string& arg0) const;
@@ -28,16 +27,12 @@ class LocaleTable {
   void Clear() { entries_.clear(); }
   const std::map<std::string, std::string>& Entries() const { return entries_; }
 
-  // Win32 uses "&A" for menu/control accelerators; XAML has no such markup and
-  // would show the ampersand literally. Drop the markers once after loading.
   void StripAccelerators();
 
  private:
   std::map<std::string, std::string> entries_;
 };
 
-// Fills empty or missing values with the English text while keeping comments,
-// key order and formatting of the source JSON intact.
 bool FillLocaleFromEnglish(const std::string& json,
                            const std::string& english_json,
                            std::string* out, std::string* error);

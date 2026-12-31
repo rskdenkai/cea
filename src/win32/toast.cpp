@@ -194,12 +194,10 @@ ToastRegions BuildRegions(const ToastContent& content, const LocaleTable& table,
   if (regions.body.empty()) regions.body = content.body.Resolve(table);
   if (regions.source.empty()) regions.source = content.source.Resolve(table);
   if (regions.aumid.empty()) regions.aumid = config.aumid;
-  // A fresh id bypasses the shell's cached DisplayName / IconUri.
   if (regions.aumid.empty()) regions.aumid = NextUserToastAumid();
   return regions;
 }
 
-// Accept "#RRGGBB" or "RRGGBB"; anything else falls back to the system accent.
 unsigned long ParseColor(const std::string& text) {
   std::string hex;
   for (std::size_t i = 0; i < text.size(); ++i) {
@@ -214,7 +212,6 @@ unsigned long ParseColor(const std::string& text) {
   return std::strtoul(hex.c_str(), 0, 16);
 }
 
-// Win8.x reads the toast background from <exe>.VisualElementsManifest.xml.
 bool WriteColorManifest(const std::string& color) {
   wchar_t path[MAX_PATH + 40] = {0};
   if (::GetModuleFileNameW(0, path, MAX_PATH) == 0) return false;
@@ -296,7 +293,6 @@ Status WinRtToastBackend::Show(const ToastContent& content,
   }
 
   ToastRegions regions = BuildRegions(content, table, config);
-  // The notifier MUST use the normalized id that RegisterAppIdentity wrote to the registry.
   regions.aumid = NormalizeUserAumid(regions.aumid);
   if (regions.source.empty()) regions.source = keys::kAppBrand;
   const bool win8 = !version_.IsAtLeast(10, 0);
@@ -319,7 +315,6 @@ Status WinRtToastBackend::Show(const ToastContent& content,
   std::string reg_diag;
   RegisterAppIdentity(regions, &reg_diag);
   if (win8) {
-    // Win8.x-only: the toast app icon comes from the Start shortcut (SetIconLocation), not the Win10+ registry IconUri.
     std::string icon_path = regions.app_icon;
     if (icon_path.empty()) {
       wchar_t module[MAX_PATH] = {0};

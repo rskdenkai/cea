@@ -313,7 +313,6 @@ void ReliveApp::OnExportToastXml() {
 
 Status ReliveApp::ShowNotification(BalloonPresenter* presenter,
                                    std::string* diagnostic) {
-  // Win7 and below can only use balloons; Toast needs Win8.x+.
   const caps::NotificationPlan plan = caps::PreferredNotification(version_);
   if (plan == caps::NotificationPlan::kBalloon && caps::SupportsBalloon(version_) &&
       presenter) {

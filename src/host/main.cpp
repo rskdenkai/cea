@@ -52,7 +52,6 @@ struct Options {
               body_icon_index(0), launched_by_cea(false) {}
 };
 
-// Require a CEA front end as parent PID (Toolhelp32); Win10/11 only, so Toolhelp32 is always available.
 bool ParentIsCea() {
   HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE) return true;

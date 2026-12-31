@@ -23,7 +23,6 @@ const char* const kBsodColorIds[] = {"blue", "black", "gray", "green", "red"};
 const char* const kBsodColorHex[] = {"000060", "000000", "545454",
                                     "006000", "800000"};
 
-// Blue-screen copy is a Windows artefact, not translatable UI text; keep it verbatim.
 const char kDefaultBsodText[] =
     "A problem has been detected and Windows has been shut down to prevent damage to your computer.\n\n"
     "A process or thread crucial to system operation has unexpectedly exited or been terminated.\n\n"
@@ -239,7 +238,6 @@ Status ShowBsodDialog(const AppConfig& config, const LocaleTable& table,
     ::DeleteObject(state.font);
     return Status::Error(keys::kLogErrorGeneric);
   }
-  // No in-window close button: the AHK sample only has the system title bar.
   if (parent) ::EnableWindow(parent, FALSE);
   ::SetForegroundWindow(hwnd);
 

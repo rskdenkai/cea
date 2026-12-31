@@ -203,7 +203,6 @@ else ()
     SetReleaseOutput(CEA_win32 "${CEA_RELEASE_ROOT}/core/legacy")
 endif ()
 
-# narrowhost.exe (x64, no icon) serves only the WinUI 3 narrow-titlebar path.
 if (CEA_ARCH STREQUAL "x64")
     add_executable(CEA_dialog_host WIN32
             src/host/main.cpp
@@ -223,7 +222,6 @@ if (CEA_ARCH STREQUAL "x64")
     SetReleaseOutput(CEA_dialog_host "${CEA_RELEASE_ROOT}/core/modern")
 endif ()
 
-# privilegehost.exe (x86, no icon) brokers the Legacy elevation handoff.
 if (CEA_ARCH STREQUAL "x86")
     add_executable(CEA_privilege_host WIN32
             src/host/privilege_main.cpp

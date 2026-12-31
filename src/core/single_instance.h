@@ -8,7 +8,6 @@ bool AcquireSingleInstance(const wchar_t* line);
 
 void ActivateExistingInstance(const wchar_t* line);
 
-// Marks the handoff window so a stray launch cannot re-show the retiring window.
 void BeginElevationHandoff();
 void EndElevationHandoff();
 
@@ -23,8 +22,6 @@ bool WaitForSingleInstance(const wchar_t* line, unsigned int timeout_ms);
 // Wait for that window, so an elevated replacement never builds a second one.
 bool WaitForPeerWindow(const wchar_t* line, unsigned int timeout_ms);
 
-// An elevated replacement waits for the retiring PID (--cea-wait-pid=N) to be
-// gone before it builds a window, so the two cannot overlap.
 void WaitForPredecessor();
 
 }

@@ -9,8 +9,6 @@
 namespace cea {
 
 
-// Two disjoint namespaces keep the app notification and user toast identities from overwriting each other.
-// User ids are CrazyErrorAsseter.*; CrazyErrorAsseterReg.Notify is reserved.
 extern const char* const kCaptureNotificationAumid;
 extern const char* const kUserAumidPrefix;
 
@@ -21,10 +19,8 @@ Status RegisterCaptureNotificationIdentity(const ToastRegions& regions,
 
 unsigned int UnregisterUserAppIdentities(std::string* diagnostic);
 
-// A fresh CrazyErrorAsseter.toastN id bypasses the cached DisplayName / IconUri.
 std::string NextUserToastAumid();
 
-// Delayed cleanup keeps the identity alive while the toast is on screen.
 void ScheduleUserIdentityCleanup();
 
 std::string NormalizeUserAumid(const std::string& value);

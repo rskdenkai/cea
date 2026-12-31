@@ -317,8 +317,6 @@ void RefreshBackdrop(HWND backdrop) {
   ::Sleep(40);
 }
 
-// The topmost shell taskbar stays above the backdrop and would be baked into screen-space grabs; erase its rectangle from every result.
-// Shell_SecondaryTrayWnd is the Win8+ taskbar on extra monitors.
 struct TaskbarEraseContext {
   const RECT* area;
   RgbaImage* image;
@@ -437,7 +435,6 @@ bool GrabTargetRegion(HWND backdrop, HWND focus_stealer,
   return true;
 }
 
-// Mirror the smaller transparent margin so every variant and the mask share one centered geometry.
 struct CenterGeometry {
   int left;
   int top;
@@ -532,7 +529,6 @@ bool InsideRoundedRect(int x, int y, int l, int t, int r, int b,
   return dx * dx + dy * dy <= radius * radius;
 }
 
-// Mask: near-opaque bounds (>=250) give the window silhouette without the DWM shadow.
 RgbaImage MakeMask(const RgbaImage& image, int radius) {
   RgbaImage out(image.width, image.height);
   int l = static_cast<int>(image.width), r = 0;
@@ -703,7 +699,6 @@ bool IsOwnWindow(HWND hwnd) {
   return pid == ::GetCurrentProcessId();
 }
 
-// Skip only CEA's main window and capture helpers: dialogs CEA creates are in the SAME process (usually owned) and must stay capturable.
 bool IsCaptureHelper(HWND hwnd) {
   wchar_t cls[128] = {0};
   ::GetClassNameW(hwnd, cls, 128);

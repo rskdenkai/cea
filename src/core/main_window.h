@@ -54,7 +54,6 @@ class MainWindow {
   const std::string& config_path() const { return config_path_; }
   bool classic_mode() const { return classic_mode_; }
 
-  // Stable page name for the --cea-page= handoff used by in-app elevation.
   std::string CurrentPageName() const;
   void ApplyElevationResumePage();
 

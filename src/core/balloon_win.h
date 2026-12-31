@@ -11,7 +11,6 @@ namespace cea {
 
 class BalloonPresenter {
  public:
-  // relive=true isolates the shell icon GUID from the Win32 front end.
   explicit BalloonPresenter(bool relive = false);
   ~BalloonPresenter();
 
@@ -22,7 +21,6 @@ class BalloonPresenter {
 
   void Dismiss();
 
-  // Opens the path associated with the balloon when the user clicks it.
   void Activate();
 
  private:
@@ -41,7 +39,6 @@ class BalloonPresenter {
   std::wstring launch_path_;
 };
 
-// DismissOwnBalloons clears a shell-owned bubble this process is showing; hiding our windows cannot remove it.
 void DismissOwnBalloons();
 
 }

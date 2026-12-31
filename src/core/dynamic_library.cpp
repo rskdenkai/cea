@@ -16,7 +16,6 @@ DynamicLibrary::~DynamicLibrary() { Close(); }
 bool DynamicLibrary::Open(const char* module_name) {
   if (module_name == 0) return false;
 #ifdef _WIN32
-  // LoadLibraryA is deliberate: module names are ASCII, so no MSLU / LoadLibraryW dependency exists.
   HMODULE mod = ::LoadLibraryA(module_name);
   if (mod == 0) return false;
   handle_ = reinterpret_cast<void*>(mod);

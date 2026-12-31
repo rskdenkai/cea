@@ -22,7 +22,6 @@ unsigned int SpecialBsodColorRef(const std::string& id,
 
 std::string SpecialOptionDefault(const LocaleTable& table, int index);
 
-// Default blue-screen text (AHK sample), not localized.
 const char* DefaultBsodText();
 
 Status ShowSpecialDialog(const AppConfig& config, const LocaleTable& table,

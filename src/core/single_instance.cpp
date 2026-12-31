@@ -68,7 +68,6 @@ bool AcquireSingleInstance(const wchar_t* line) {
 }
 
 void ActivateExistingInstance(const wchar_t* line) {
-  // A handoff is short lived; wait it out instead of doing nothing.
   const DWORD start = ::GetTickCount();
   for (;;) {
     HANDLE handoff = ::OpenEventW(SYNCHRONIZE, FALSE, kHandoffEvent);
@@ -155,7 +154,7 @@ void WaitForPredecessor() {
   const wchar_t* cmd = ::GetCommandLineW();
   const wchar_t* at = cmd ? ::wcsstr(cmd, L"--cea-wait-pid=") : 0;
   if (!at) return;
-  at += 15;  // length of "--cea-wait-pid="
+  at += 15;
   DWORD pid = 0;
   for (int i = 0; i < 12 && at[i] >= L'0' && at[i] <= L'9'; ++i)
     pid = pid * 10 + static_cast<DWORD>(at[i] - L'0');

@@ -1,7 +1,6 @@
 #ifndef CEA_CORE_UI_KEYS_H
 #define CEA_CORE_UI_KEYS_H
 
-// Locale keys are grouped by owning page (home / capture / dialog / toast / settings / about / nav) or by type; resources/lang/*.json uses the same grouping.
 
 namespace cea {
 namespace keys {
@@ -242,7 +241,6 @@ constexpr const char* kSettingsConfirmExit = "settings.confirm_exit";
 constexpr const char* kSettingsCustomFileName = "settings.custom_file_name";
 constexpr const char* kSettingsDesktopNamePattern = "settings.desktop_name_pattern";
 constexpr const char* kSettingsEnableAnimations = "settings.enable_animations";
-constexpr const char* kSettingsExperimentalSort = "settings.experimental_sort";
 constexpr const char* kSettingsExportLocalePrompt = "settings.export_locale_prompt";
 constexpr const char* kSettingsExportLocaleTitle = "settings.export_locale_title";
 constexpr const char* kSettingsFileNameFocused = "settings.file_name_focused";
@@ -276,10 +274,6 @@ constexpr const char* kSettingsNameHintPart = "settings.name_hint_part";
 constexpr const char* kSettingsNameHintProcess = "settings.name_hint_process";
 constexpr const char* kSettingsNameHintRequired = "settings.name_hint_required";
 constexpr const char* kSettingsNameHintTime = "settings.name_hint_time";
-constexpr const char* kSettingsNameRequiredDesktop = "settings.name_required_desktop";
-constexpr const char* kSettingsNameRequiredWindow = "settings.name_required_window";
-constexpr const char* kSettingsNameVarsDesktop = "settings.name_vars_desktop";
-constexpr const char* kSettingsNameVarsWindow = "settings.name_vars_window";
 constexpr const char* kSettingsNotifyOnCapture = "settings.notify_on_capture";
 constexpr const char* kSettingsOutputDir = "settings.output_dir";
 constexpr const char* kShotClipboard = "settings.shot_clipboard";
@@ -292,6 +286,7 @@ constexpr const char* kShotOutputActive = "settings.shot_output_active";
 constexpr const char* kShotOutputInactive = "settings.shot_output_inactive";
 constexpr const char* kShotOutputMask = "settings.shot_output_mask";
 constexpr const char* kSettingsShowLog = "settings.show_log";
+constexpr const char* kSettingsSort = "settings.sort";
 constexpr const char* kSettingsSubtitle = "settings.subtitle";
 constexpr const char* kSettingsTitle = "settings.title";
 

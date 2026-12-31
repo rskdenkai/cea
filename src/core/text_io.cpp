@@ -13,7 +13,6 @@
 namespace cea {
 namespace {
 
-// Every output path gets its parent folder created on demand before the file opens.
 bool EnsureParentDirectory(const std::string& path) {
   const std::wstring wide = Utf8ToWide(DirName(path));
   if (wide.empty()) return true;

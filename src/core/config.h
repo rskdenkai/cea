@@ -9,7 +9,6 @@
 
 namespace cea {
 
-// UTF-8 key=value config; '#' starts a comment.
 struct AppConfig {
   std::string language;
   std::string output_dir;
@@ -28,21 +27,16 @@ struct AppConfig {
   std::string ui_backend;
   std::string dark_mode;
   bool show_log;
-  // Experimental: sort captures into Dialogs / Explorer / Notifications.
-  bool experimental_file_sort;
-  // Custom output names (window pattern, desktop pattern, time format, labels).
+  bool sort_by_source;
   bool custom_file_name;
   std::string file_name_pattern;
   std::string desktop_name_pattern;
   std::string file_name_time_format;
   std::string file_name_focused;
   std::string file_name_unfocused;
-  // Ignore the locale font and let the OS pick the UI font.
   bool system_font;
   bool confirm_exit;
-  // Title bar X: "exit" quits, "tray" hides the window.
   std::string close_action;
-  // WinUI: use system reposition transitions and opacity fades.
   bool enable_animations;
   bool notify_on_capture;
   std::string capture_mode;
@@ -52,9 +46,7 @@ struct AppConfig {
   // XP only: hijack the wallpaper with pure white/black PNGs so the shell keeps
   // drawing drop shadows behind desktop icon labels.
   bool desktop_text_shadow;
-  // Mirrors the UI even when the active language is LTR.
   bool force_rtl;
-  // Keeps the UI LTR even when the active language is RTL.
   bool force_ltr;
   unsigned int desktop_icons_delay_ms;
   std::string elevation;
@@ -89,13 +81,11 @@ struct AppConfig {
   bool dialog_buttons_custom;
   bool dialog_show_external;
   bool dialog_show_titlebar;
-  // WinUI dialog fields can be omitted individually.
   bool dialog_show_title;
   bool dialog_show_instruction;
   bool dialog_show_content;
   std::string dialog_titlebar_width;
   ToastRegions toast;
-  // Win10/11 Toast payload used verbatim when non-empty (replaces templates).
   std::string toast_xml;
   std::string balloon_title;
   std::string balloon_text;
@@ -117,19 +107,15 @@ struct AppConfig {
   AppConfig();
 };
 
-// ResetDialogCustomization restores customization only; mode, type and main text are kept.
 void ResetDialogCustomization(AppConfig* config);
 
 bool LoadConfig(const std::string& path, AppConfig* out, std::string* error);
 bool SaveConfig(const std::string& path, const AppConfig& config, std::string* error);
 
-// Shareable templates are config.ini subsets: toast / balloon / dialog keys only.
 std::string ExportTemplate(const AppConfig& config, const std::string& kind);
 bool ImportTemplate(const std::string& text, const std::string& kind,
                     AppConfig* config, std::string* error);
 
-// ini, ahk or vbs. Script formats embed the ini subset as comments and add a
-// runnable MsgBox sample; importing reads those comments back.
 std::string ExportTemplateAs(const AppConfig& config, const std::string& kind,
                              const std::string& format);
 bool ImportTemplateAs(const std::string& text, const std::string& kind,

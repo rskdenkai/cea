@@ -1,4 +1,3 @@
-# Crazy Error Asseter build script. Example: .\build.ps1 -Config Release -Target Final
 [CmdletBinding()]
 param(
     [ValidateSet("Debug", "Release")]
@@ -257,7 +256,6 @@ function Complete-StagedRelease {
     Copy-Item -Path (Join-Path $RepoRoot "LICENSE") -Destination $StageRoot -Force
 
 
-    # Toast++ sample artwork used by the editable XML presets.
     $toastAssets = Join-Path $RepoRoot "resources\toast\images"
     if (Test-Path $toastAssets) {
         $toastDest = Join-Path $StageRoot "core\modern\Assets\toast"
@@ -350,7 +348,6 @@ function Write-CeaVersionHeader {
     }
 }
 
-# Two release archives: CEA_<version>.zip is the lightweight bundle, the _runtime one adds the MSIX installer.
 function New-ReleasePackages {
     param([string]$Version)
     $outDir = $ReleaseRoot

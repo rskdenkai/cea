@@ -19,8 +19,6 @@ IconPickResult PickSystemIcon(void* owner, const std::string& initial_path,
 std::string MakeIconSpec(const std::string& path, int index);
 void ParseIconSpec(const std::string& spec, std::string* path, int* index);
 
-// Reads a .ico file, or extracts the index-th RT_GROUP_ICON from a module and
-// assembles an equivalent .ico blob for the UAC resource patcher.
 bool ReadIconSpecAsIco(const std::string& spec,
                        std::vector<unsigned char>* ico);
 

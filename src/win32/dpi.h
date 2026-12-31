@@ -9,7 +9,6 @@
 namespace cea {
 namespace win32 {
 
-// No static imports of newer DPI APIs, or Win7/8/8.1 fail to start.
 struct DpiInfo {
   unsigned int dpi;
   std::string source;

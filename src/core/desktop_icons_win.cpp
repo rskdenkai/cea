@@ -300,7 +300,6 @@ bool CaptureBoundsToRgba(const RECT& bounds, RgbaImage* out) {
   return ok;
 }
 
-// Fraction of a 9x9 grid where the white/black backdrops differ. A partially covered backdrop bakes wallpaper into the matte, so require >= 75%.
 int BackdropCoverage(const RgbaImage& white_img, const RgbaImage& black_img) {
   if (white_img.width != black_img.width ||
       white_img.height != black_img.height || white_img.Empty()) {
@@ -331,8 +330,6 @@ int BackdropCoverage(const RgbaImage& white_img, const RgbaImage& black_img) {
   return changed * 100 / count;
 }
 
-// HDR / ICC profiles / night light change the colours GDI returns, so the backdrop is not necessarily (255,255,255)/(0,0,0).
-// Difference matting must use the levels measured in the two grabbed frames.
 struct BackdropLevels {
   double white[3];
   double black[3];
@@ -418,8 +415,6 @@ unsigned char ClampByte(double v) {
   return static_cast<unsigned char>(v + 0.5);
 }
 
-// W[c] = a*F[c] + (1-a)*Bw[c], B[c] = a*F[c] + (1-a)*Bb[c].
-// Hence a = 1 - sum(W-B) / sum(Bw-Bb), and F[c] = (W[c] + B[c] - (1-a)*(Bw[c]+Bb[c])) / (2a).
 RgbaImage ComputeDifferenceMatting(const RgbaImage& white_img,
                                    const RgbaImage& black_img,
                                    int noise_floor,
@@ -508,8 +503,6 @@ HWND FindShellDefView(HWND progman, HWND* out_host) {
   return data.def_view;
 }
 
-// Wallpaper Engine renders into its own layer (often a WorkerW child or a NOACTIVATE top-level window).
-// It survives window minimization and repaints over any solid backdrop, so hide the layer for the capture.
 struct ProcessEntryWCompat {
   DWORD dwSize, cntUsage, th32ProcessID;
   ULONG_PTR th32DefaultHeapID;
@@ -602,7 +595,6 @@ void RestoreWallpaperEngineWindows(const std::vector<HWND>& hidden) {
   }
 }
 
-// An empty visible sibling WorkerW (Win11 24H2+) can cover the backdrop and destroy the matting.
 bool EnsureCleanDesktop() {
   HWND progman = ::FindWindowW(L"Progman", 0);
   if (!progman) return false;
@@ -617,7 +609,6 @@ bool EnsureCleanDesktop() {
   return true;
 }
 
-// When called on the UI thread, pump messages during waits so the backdrop WM_PAINT / DWM flush runs.
 void PumpFor(DWORD ms) {
   const DWORD start = ::GetTickCount();
   MSG msg;
@@ -1010,7 +1001,6 @@ const GUID kIidActiveDesktop = {
     0xF490EB00UL, 0x1240, 0x11D1,
     {0x98, 0x88, 0x00, 0x60, 0x97, 0xDE, 0xAC, 0xF9}};
 
-// Minimal IActiveDesktop vtable avoids SDK-version guards around shlobj.h.
 struct ActiveDesktopVtbl;
 struct ActiveDesktop {
   ActiveDesktopVtbl* vtbl;
@@ -1026,7 +1016,7 @@ struct ActiveDesktopVtbl {
 
 bool SetActiveDesktopWallpaper(const std::wstring& path) {
   if (path.empty()) return false;
-  HRESULT hr = ::CoInitializeEx(0, 0x2);  // COINIT_APARTMENTTHREADED
+  HRESULT hr = ::CoInitializeEx(0, 0x2);
   const bool owned = SUCCEEDED(hr);
   ActiveDesktop* desktop = 0;
   hr = ::CoCreateInstance(kClsidActiveDesktop, 0, CLSCTX_INPROC_SERVER,
@@ -1167,8 +1157,6 @@ RgbaImage BinaryIconMatting(const RgbaImage& background,
   return out;
 }
 
-// Last resort: hide the icon list view, grab the bare wallpaper, show it again and treat changed pixels as opaque icons.
-// Needs nothing from DWM, the wallpaper API or the shell z-order.
 bool ToggleIconLayer(const RECT& bounds, const std::vector<RECT>& taskbars,
                      HWND target, HWND progman, const char* layer,
                      RgbaImage* out, std::string* diagnostic) {
@@ -1299,7 +1287,6 @@ Status CaptureDesktopIconsTransparent(const std::string& output_dir,
   bool cap_ok = false;
   RgbaImage full;
 
-  // Ordered from the most faithful matting to the most invasive fallback; each strategy owns a white/black pair.
   std::vector<BackdropStrategy> strategies;
   auto Add = [&](const char* name, DWORD settle, std::function<bool()> begin,
                  std::function<void(COLORREF)> color,
@@ -1349,7 +1336,6 @@ Status CaptureDesktopIconsTransparent(const std::string& output_dir,
       [&]() { wallpaper.Restore(); PumpFor(250); });
 
   bool stats_reported = false;
-  // A slow VM can show the backdrop only partially on the first grab; retry with a longer settle and accept only full coverage.
   const int kMinCoverage = 75;
   for (std::size_t i = 0; i < strategies.size() && !cap_ok; ++i) {
     const BackdropStrategy& s = strategies[i];
@@ -1443,7 +1429,6 @@ Status CaptureDesktopIconsTransparent(const std::string& output_dir,
   SplitIconsAndTaskbar(full, bounds, taskbars, &icons, &taskbar);
 
   const std::string stem = base_name.empty() ? "capture" : base_name;
-  // Desktop is owned by explorer.exe, so it belongs in the Explorer category.
   const std::string dir = CategorizedDir(output_dir, kCategoryExplorer);
   const std::string full_path = JoinPath(dir, DesktopCaptureFileName(stem, "full"));
   const std::string icons_path = JoinPath(dir, DesktopCaptureFileName(stem, "icons"));

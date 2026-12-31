@@ -89,8 +89,6 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS* pointers) {
               head, code, address, Utf8(module).c_str());
   WriteLine(L"CEA_crash.log", line, std::strlen(line));
   WriteLine(L"CEA_diag.log", line, std::strlen(line));
-  // A minidump maps the fault address back to a function; dbghelp.dll is
-  // optional and only loaded after the crash.
   HMODULE dbg = ::LoadLibraryW(L"dbghelp.dll");
   if (dbg) {
     FnMiniDumpWriteDump dump = reinterpret_cast<FnMiniDumpWriteDump>(
@@ -114,10 +112,9 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS* pointers) {
     }
     ::FreeLibrary(dbg);
   }
-  return 1;  // EXCEPTION_EXECUTE_HANDLER: terminate after recording.
+  return 1;
 }
 
-// Mirrors JOBOBJECT_EXTENDED_LIMIT_INFORMATION (same layout the launcher uses).
 struct JobBasicLimit {
   unsigned long long per_process;
   unsigned long long per_job;

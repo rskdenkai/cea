@@ -7,7 +7,6 @@
 
 namespace cea {
 
-// Desktop icon capture: create the tray icon, hide the main window, wait for the delay, capture, restore.
 Status CaptureDesktopIconsWithTray(void* app_window, void* app_icon,
                                    const std::string& output_dir,
                                    const std::string& base_name,

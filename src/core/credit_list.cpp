@@ -16,7 +16,6 @@
 namespace cea {
 namespace {
 
-// Canonical "xx-XX" only: zh-TW, en-US, ja-JP. All-lowercase tags are rejected.
 bool IsLanguageTag(const std::string& tag) {
   return tag.size() == 5 && tag[0] >= 'a' && tag[0] <= 'z' &&
          tag[1] >= 'a' && tag[1] <= 'z' && tag[2] == '-' &&
@@ -49,8 +48,6 @@ struct Field {
   std::vector<Value> values;
 };
 
-// Values are either "quoted strings" or bare shorthand identifiers; the
-// distinction decides whether an URL is used verbatim or expanded.
 std::vector<Value> ParseValues(const std::string& text) {
   std::vector<Value> values;
   std::string::size_type pos = 0;
@@ -113,8 +110,6 @@ struct UrlShortcut {
 
 typedef std::map<std::string, UrlShortcut> ShortcutMap;
 
-// Files may declare their own shortcuts in a leading block; these defaults
-// keep older lists (which use gh/yt/bl without a header) readable.
 ShortcutMap DefaultShortcuts() {
   ShortcutMap map;
   UrlShortcut gh = {"GitHub", "https://github.com/*"};
@@ -178,7 +173,7 @@ void ResolveUrls(const std::vector<Field>& fields,
   }
 }
 
-}  // namespace
+}
 
 std::vector<CreditEntry> ParseCreditList(const std::string& text) {
   std::vector<CreditEntry> entries;
@@ -334,7 +329,7 @@ struct CreditLess {
                            left.c_str(), -1, right.c_str(), -1);
     if (result == CSTR_LESS_THAN) return true;
     if (result == CSTR_EQUAL || result == CSTR_GREATER_THAN) return false;
-    return left < right;  // Comparison failed; keep a deterministic order.
+    return left < right;
   }
 };
 

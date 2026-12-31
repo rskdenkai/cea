@@ -117,7 +117,6 @@ bool ModuleGroupAsIco(const std::wstring& path, int index,
   GroupNames groups;
   ::EnumResourceNamesW(module, RT_GROUP_ICON, &CollectGroupNames,
                         reinterpret_cast<LONG_PTR>(&groups));
-  // String ids point into groups.strings; keep them alive until FreeLibrary.
   const bool ok = static_cast<std::size_t>(index >= 0 ? index : 0) <
                      groups.ids.size() &&
                  BuildGroupIco(module, groups.ids[static_cast<std::size_t>(
@@ -126,7 +125,7 @@ bool ModuleGroupAsIco(const std::wstring& path, int index,
   return ok;
 }
 
-}  // namespace
+}
 
 IconPickResult PickSystemIcon(void* owner, const std::string& initial_path,
                               int initial_index, std::string* path, int* index) {
@@ -192,4 +191,4 @@ bool ReadIconSpecAsIco(const std::string& spec,
   return ModuleGroupAsIco(Utf8ToWide(path), index, ico);
 }
 
-}  // namespace cea
+}

@@ -53,7 +53,6 @@ const DWORD kNiifUser = 0x00000004;
 const DWORD kNiifLargeIcon = 0x00000020;
 const unsigned int kBalloonTrayId = 1;
 const UINT kNifGuid = 0x00000020;
-// A stable GUID (Win7+) lets the shell replace an orphan icon from a crashed run. One GUID per product line.
 const GUID kBalloonGuids[2] = {
     {0x7B2C4E11, 0x0A5D, 0x4F38,
      {0x9E, 0x21, 0xCE, 0xA0, 0x00, 0x00, 0x00, 0x01}},
@@ -224,7 +223,6 @@ LRESULT CALLBACK BalloonHostProc(HWND hwnd, UINT message, WPARAM wparam,
       if (self) self->Activate();
       return 0;
     }
-    // The shell dismissed the bubble; clear our icon instead of waiting for the timer.
     if (code == kNinBalloonTimeout || code == kNinBalloonHide) {
       ::KillTimer(hwnd, kBalloonTimerId);
       if (self) self->Dismiss();
@@ -373,7 +371,6 @@ Status BalloonPresenter::Show(const BalloonContent& content,
   nid.hIcon = tray_icon ? tray_icon : ::LoadIconW(0, IDI_INFORMATION);
   CopyToWchar(nid.szTip, sizeof(nid.szTip) / sizeof(nid.szTip[0]),
               Utf8ToWide(keys::kAppBrand));
-  // One icon per presenter: NIM_ADD once, NIM_MODIFY afterwards, or orphan tray icons accumulate.
   bool icon_ready = false;
   if (added_) {
     icon_ready = notify(NIM_MODIFY, AsNotifyIcon(&nid)) != FALSE;

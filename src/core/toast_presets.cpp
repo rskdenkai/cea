@@ -1,5 +1,3 @@
-// Preset Toast XML payloads, mirroring the Toast++ demo sample list.
-// Kept in-code (no plain-text data files ship with the exe).
 #include "toast_presets.h"
 
 namespace cea {
@@ -194,7 +192,7 @@ const Preset kPresets[] = {
    "</toast>",
   },
 };
-}  // namespace
+}
 
 unsigned int ToastPresetCount() {
   return static_cast<unsigned int>(sizeof(kPresets) / sizeof(kPresets[0]));
@@ -208,4 +206,4 @@ const char* ToastPresetXml(unsigned int index) {
   return index < ToastPresetCount() ? kPresets[index].xml : "";
 }
 
-}  // namespace cea
+}

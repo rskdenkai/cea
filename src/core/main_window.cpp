@@ -94,7 +94,7 @@ enum {
   kIdBtnToastExportTpl = 1210, kIdBtnToastImportTpl,
   kIdBtnBalloonExportTpl, kIdBtnBalloonImportTpl,
   kIdBtnDialogExportTpl, kIdBtnDialogImportTpl,
-  kIdComboTemplateFormat = 1229, kIdToggleExperimentalSort = 1230,
+  kIdComboTemplateFormat = 1229, kIdToggleSort = 1230,
   kIdToggleCustomFileName,
   kIdEditFileNamePattern, kIdEditDesktopNamePattern,
   kIdEditFileNameTimeFormat, kIdEditFileNameFocused,
@@ -113,7 +113,6 @@ enum Icon { kIconHome, kIconDialog, kIconToast, kIconBalloon, kIconCapture,
             kIconShield, kIconExit };
 
 const int kHotkeyId = 1;
-// Tray: uID=2 / WM_APP+2 for Win32, uID=4 / WM_APP+4 for Relive; isolated from balloons (uID=1) and Toast.
 const unsigned int kTrayUidWin32 = 2, kTrayUidRelive = 4;
 const unsigned int kTrayCallbackWin32 = WM_APP + 2;
 const unsigned int kTrayCallbackRelive = WM_APP + 4;
@@ -157,14 +156,11 @@ std::vector<CreditEntry> g_authors, g_trailblazers, g_thanks, g_contributors;
 struct LinkRect { RECT r; std::string url; };
 std::vector<LinkRect> g_links;
 
-// Relive uses a compact 600x500 classic window: geometry 72%, text 92%.
 int S(int v) { return g_classic ? v * g_scale * 72 / 10000 : v * g_scale / 100; }
-// The bottom status strip exists only while "show log" is on; its height must be part of the layout.
 int StatusHeight() {
   return (g_self && g_self->config() && g_self->config()->show_log)
       ? S(kStatusH) : 0;
 }
-// The topmost overlay already clips child windows; no extra gap is needed.
 int StatusArea() { return StatusHeight(); }
 int F(int v) { return g_classic ? v * g_scale * 92 / 10000 : S(v); }
 unsigned int TrayUid() { return g_classic ? kTrayUidRelive : kTrayUidWin32; }
@@ -177,8 +173,6 @@ void WindowSize(int* w, int* h) {
   *w = g_classic ? kClassicW * g_scale / 100 : S(1120);
   *h = g_classic ? kClassicH * g_scale / 100 : S(760);
 }
-// The Win32 layout is table driven, so scaling the whole geometry keeps every
-// card, field and navigation row proportional on small displays.
 int Win32ScreenFitPercent(){
   int w=0,h=0; WindowSize(&w,&h);
   RECT frame={0,0,w,h};
@@ -195,7 +189,6 @@ int Win32ScreenFitPercent(){
   int fit=avail_w*100/need_w;
   const int fit_h=avail_h*100/need_h;
   if(fit_h<fit)fit=fit_h;
-  // Below this the UI font gets too small to read.
   if(fit<75)fit=75;
   return fit;
 }
@@ -235,11 +228,9 @@ DWORD RtlControlStyle(DWORD st,const wchar_t* cls){
                       low==BS_AUTORADIOBUTTON||low==BS_OWNERDRAW;
     st&=~0x300;
     st&=~BS_LEFTTEXT;
-    if(!toggle)return st;  // Push-button captions stay centred.
+    if(!toggle)return st;
     if(!g_rtl){st|=BS_LEFT;return st;}
     st|=BS_RIGHT;
-    // Native check boxes need LEFTTEXT to put the box on the trailing edge;
-    // owner-drawn ones place it in DrawButtonItem.
     if(low!=BS_OWNERDRAW)st|=BS_LEFTTEXT;
   } else if(::lstrcmpW(cls,L"Edit")==0){
     st&=~(ES_CENTER|ES_RIGHT);
@@ -255,8 +246,6 @@ bool ComboOwnerDrawn(HWND h){
   return h&&(static_cast<DWORD>(::GetWindowLongW(h,GWL_STYLE))&
              CBS_OWNERDRAWFIXED)!=0;
 }
-// The owner-draw flag is fixed at creation (USER32 caches it); only the item
-// height needs syncing. Changing styles during a paint causes visible flicker.
 void UpdateComboDrawStyles(){
   for(std::map<int,HWND>::const_iterator it=g_controls.begin();
       it!=g_controls.end();++it){
@@ -265,10 +254,6 @@ void UpdateComboDrawStyles(){
     ::SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),S(26));
   }
 }
-// USER32 pairs the drop-down window height with its row height while opening
-// the list (about 5.6 rows), so WM_MEASUREITEM alone cannot show all entries.
-// Once the list is visible, shrinking just the row height makes the same window
-// hold the full list without touching USER32's window geometry.
 void CompactComboRows(HWND list){
   if(!list)return;
   wchar_t cls[32]={0};
@@ -287,7 +272,7 @@ void NotifyStyleChange(HWND h,int index,DWORD before,DWORD after){
 }
 void ApplyNativeRtlStyles(){
   const DWORD clear=WS_EX_LAYOUTRTL|WS_EX_RIGHT|WS_EX_RTLREADING|
-                    0x4000;  // WS_EX_LEFTSCROLLBAR
+                    0x4000;
   for(std::map<int,HWND>::const_iterator it=g_controls.begin();
       it!=g_controls.end();++it){
     HWND h=it->second; if(!h)continue;
@@ -317,8 +302,6 @@ void UpdateRtlState(){
   const bool runtime=g_hwnd!=0;
   g_rtl=rtl;
   ApplyNativeRtlStyles();
-  // Native controls cache their reading order at creation; a fresh process
-  // is the only way to switch direction without leftovers.
   if(runtime)::PostMessageW(g_hwnd,kMsgLayoutRestart,0,0);
 }
 int TextWidth(HDC dc,const std::wstring& text,HFONT font);
@@ -339,7 +322,6 @@ struct Theme {
       muted, accent, accent_text, edit, edit_line, button, button_line,
       status_bg, line;
 };
-// Accent follows the user's Windows theme; blue is only the fallback.
 COLORREF ThemeAccent(bool reset=false){
   static COLORREF cached=0;
   static bool probed=false;
@@ -360,7 +342,6 @@ COLORREF ThemeAccent(bool reset=false){
     ::RegCloseKey(key);
   }
   if(!cached){
-    // Windows 8.x has no Explorer\Accent key; DWM keeps the colorization ARGB.
     HKEY dwm=0;
     if(::RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\DWM",
                        0,KEY_READ,&dwm)==ERROR_SUCCESS){
@@ -473,7 +454,6 @@ void MakeFonts() {
   g_fonts.subtitle = MakeFont(13, FW_NORMAL, false);
   g_fonts.italic = MakeFont(14, FW_NORMAL, true);
 }
-// Switching the UI language also switches its default font family.
 void RebuildUiFonts() {
   const HFONT old[] = {g_fonts.ui, g_fonts.bold, g_fonts.small,
                        g_fonts.title, g_fonts.subtitle, g_fonts.italic};
@@ -609,7 +589,6 @@ unsigned int AvatarAssetId(const std::string& name) {
   const std::string::size_type dot = base.rfind('.');
   const std::string stem = dot == std::string::npos ? base : base.substr(0, dot);
   if (stem.empty()) return 0;
-  // The asset table is regenerated from resources/avatar every build.
   return EmbeddedAssetId("avatar_" + stem + ".rgba");
 }
 
@@ -666,12 +645,9 @@ bool DrawRgba(HDC dc, int x, int y, int size, unsigned int id, bool round) {
   return ok != FALSE;
 }
 
-// Thin Fluent strokes vanish when hinted directly at classic nav sizes; draw at 4x and downsample with alpha.
 bool DrawGlyphSupersampled(HDC dc, int x, int y, int size, int kind,
                            COLORREF color) {
   const int big = size * 4;
-  // The font's line box is wider than its em square; a generous canvas keeps
-  // every stroke inside the alpha bbox scan instead of clipping at the edges.
   const int pad = big / 2;
   const int canvas = big + pad * 2;
   HFONT font = IconFont(big);
@@ -726,12 +702,8 @@ bool DrawGlyphSupersampled(HDC dc, int x, int y, int size, int kind,
   bf.AlphaFormat = AC_SRC_ALPHA;
   BOOL ok = FALSE;
   if (g_classic) {
-    // Classic keeps its original tight crop.
     ok = blend(dc, x, y, size, size, mem, pad, pad, big, big, bf);
   } else {
-    // The font's line box exceeds the em square, so a fixed crop clips side
-    // strokes on the larger Win32 icons. Fit the actual glyph bounds into the
-    // nominal icon box instead: every glyph stays whole and consistently sized.
     int min_x = canvas, min_y = canvas, max_x = -1, max_y = -1;
     for (int row = 0; row < canvas; ++row) {
       for (int col = 0; col < canvas; ++col) {
@@ -746,7 +718,6 @@ bool DrawGlyphSupersampled(HDC dc, int x, int y, int size, int kind,
     if (max_x >= 0) {
       const int bw = max_x - min_x + 1, bh = max_y - min_y + 1;
       const int side = bw > bh ? bw : bh;
-      // Leave a small margin so thin Fluent strokes never touch the box edge.
       const int fit = size * 92 / 100;
       const int dw = fit * bw / side, dh = fit * bh / side;
       ok = blend(dc, x + (size - dw) / 2, y + (size - dh) / 2,
@@ -769,7 +740,6 @@ void DrawGlyph(HDC dc, int x, int y, int size, int kind, COLORREF color) {
       ::SetTextColor(dc, color);
       ::SetBkMode(dc, TRANSPARENT);
       const wchar_t glyph = kIconGlyphs[kind];
-      // The icon font's line box exceeds its em square; pad the rect and use DT_NOCLIP or small classic nav icons get clipped.
       const int pad = size / 4 + 2;
       RECT box = {x - pad, y - pad, x + size + pad, y + size + pad};
       ::DrawTextW(dc, &glyph, 1, &box,
@@ -886,7 +856,6 @@ int ButtonMinWidth(const char* key){
   ::ReleaseDC(g_hwnd,dc);
   return w;
 }
-// Evenly spaced action buttons; fewer columns leave room for long labels.
 int AddActionRow(Layout& L,int p,int x,int y,int full,
                  const Action* actions,int count){
   if(count<=0)return 0;
@@ -922,7 +891,6 @@ const char* const kSubtitles[kPageCount] = {
   keys::kBalloonPageSubtitle, keys::kCaptureSubtitle,
   keys::kUacSubtitle, keys::kSettingsSubtitle, 0};
 
-// In special mode the API dropdown becomes the type dropdown. All controls stay registered, hidden ones on a hidden page, so their HWNDs always exist.
 bool SpecialMode() {
   return g_self && g_self->config()->dialog_mode == "special";
 }
@@ -968,8 +936,6 @@ void AddLiteralField(Layout& L, int p, int id, Kind k, int x, int y, int w,
 }
 
 void BuildHome(Layout& L) {
-  // Reserve half the scrollbar strip on each side so both card frames have the
-  // same distance to the window edge instead of shifting the grid leftwards.
   const int side=g_native_controls?::GetSystemMetrics(SM_CXVSCROLL)/2:0;
   const int inner=L.content_w-2*side;
   const int p=kPageHome, gap=S(16), w=(inner-gap)/2, h=S(158), y0=L.body_y;
@@ -989,8 +955,6 @@ void BuildHome(Layout& L) {
   for(int i=0;i<6;++i){
     const int x=x0+(i%2)*(w+gap), y=y0+(i/2)*(h+gap);
     AddCard(L,p,x,y,w,h);
-    // Slightly smaller home icons on Win32: keep the original box centred so
-    // titles/descriptions stay aligned.
     const int icon_size=g_classic?S(24):S(20);
     const int icon_inset=(S(24)-icon_size)/2;
     AddGlyph(L,p,x+S(20)+icon_inset,y+S(18)+icon_inset,icon_size,items[i].glyph);
@@ -1040,7 +1004,6 @@ void BuildCapture(Layout& L) {
   AddCtl(L,p,kIdBtnComposeExport,kButton,in,yy,S(200),S(34),keys::kComposeExport,true);
 }
 struct DlgRef { int id; Kind kind; int flags; };
-// Collapsed blocks keep their HWNDs on a hidden page so config values survive.
 void ReserveDialogControls(Layout& L,int p){
   static const DlgRef refs[]={
     {kIdComboDialogMode,kCombo,0},{kIdComboDialogApi,kCombo,0},
@@ -1072,7 +1035,6 @@ void ReserveDialogControls(Layout& L,int p){
                      0,false,refs[i].flags);
   }
 }
-// One block per Modern dialog section, laid out for a wide window.
 void BuildDialog(Layout& L) {
   const int p=kPageDialog, in=S(24), full=L.content_w-in*2;
   const int half=(full-S(16))/2;
@@ -1232,13 +1194,11 @@ void BuildToast(Layout& L) {
   y+=yy-start+S(16)+S(20);
 
   if(g_toast_capable){
-  // Image slots, icon and Win8.x background live in a second card with aligned two-column rows.
   const int appearance=y;
   AddLiteral(L,p,in,y+S(16),full,S(24),T(keys::kToastPageAppearance),16,true);
   yy=y+S(52);
     const bool win8=!g_self->version().IsAtLeast(10,0);
     if(win8){
-      // Win8.x only renders one left-side image; a show/hide switch replaces the image kinds.
       AddField(L,p,kIdEditToastImage1,kEdit,in,yy,half-S(90),S(28),keys::kToastPageImage);
       AddCtl(L,p,kIdBtnBrowseToastImage1,kButton,in+half-S(84),yy+S(20),S(80),S(28),keys::kButtonBrowse);
       AddCtl(L,p,kIdToggleToastShowImage,kToggle,in+half+S(16),yy+S(20),
@@ -1254,7 +1214,6 @@ void BuildToast(Layout& L) {
     AddField(L,p,kIdEditToastIcon,kEdit,in,yy,full-S(260),S(28),keys::kWindowToastIcon);
     AddCtl(L,p,kIdBtnBrowseIcon,kButton,in+full-S(250),yy+S(20),S(110),S(28),keys::kButtonPickIcon);
     AddCtl(L,p,kIdBtnUseAppIcon,kButton,in+full-S(132),yy+S(20),S(132),S(28),keys::kWindowToastUseAppIcon); yy+=S(62);
-    // Win8.x colors come from .VisualElementsManifest.xml; empty means the system accent.
     if(!g_self->version().IsAtLeast(10,0)){
       AddField(L,p,kIdEditToastBgColor,kEdit,in,yy,S(220),S(28),keys::kToastPageBackground);
       AddCtl(L,p,kIdBtnToastBgPick,kButton,in+S(232),yy+S(20),S(120),S(28),keys::kToastPageBackgroundPick);
@@ -1298,7 +1257,6 @@ void BuildBalloon(Layout& L) {
 void BuildUac(Layout& L) {
   const int p=kPageUac, in=S(24), full=L.content_w-in*2;
   const int y0=L.body_y;
-  // Trusting the signing certificate in LocalMachine\Root needs elevation.
   const bool need_admin=UacNeedsElevation();
   const int hint_h=need_admin?S(84):0;
   int y=y0+hint_h;
@@ -1326,8 +1284,6 @@ void BuildSettings(Layout& L) {
   const int p=kPageSettings, in=S(24), full=L.content_w-in*2;
   const int half=(full-S(16))/2;
   int y=L.body_y;
-  // Classic and already-elevated Win32 have no elevated-restart button,
-  // so their General card is shorter.
   const bool need_admin=UacNeedsElevation();
   const bool admin_button=!g_classic&&need_admin;
   const int general_h=S(admin_button?220:180);
@@ -1349,22 +1305,18 @@ void BuildSettings(Layout& L) {
   AddField(L,p,kIdEditOutputDir,kEdit,in,fy,full-S(90),S(28),keys::kSettingsOutputDir);
   AddCtl(L,p,kIdBtnBrowseOutputDir,kButton,in+full-S(80),fy+S(20),S(80),S(28),keys::kButtonBrowse);
   fy+=S(62);
-  AddCtl(L,p,kIdToggleExperimentalSort,kToggle,in,fy,full,S(26),keys::kSettingsExperimentalSort);
+  AddCtl(L,p,kIdToggleSort,kToggle,in,fy,full,S(26),keys::kSettingsSort);
   fy+=S(36);
   const Action file_actions[2]={
     {kIdBtnOpenFolder,keys::kWindowOpenFolder,false},
     {kIdBtnSave,keys::kButtonSave,true}};
   fy+=AddActionRow(L,p,in,fy,full,file_actions,2)+S(6);
-  // Custom naming sits at the bottom of the Files card; its settings only
-  // exist in the layout while the option is enabled.
   AddCtl(L,p,kIdToggleCustomFileName,kToggle,in,fy,full,S(26),keys::kSettingsCustomFileName);
   fy+=S(36);
   if(custom_names){
     AddField(L,p,kIdEditFileNamePattern,kEdit,in,fy,half,S(28),keys::kSettingsFileNamePattern);
     AddField(L,p,kIdEditDesktopNamePattern,kEdit,in+half+S(16),fy,half,S(28),keys::kSettingsDesktopNamePattern);
     fy+=S(62);
-    // The hint takes space only while a pattern field has focus; the rest of
-    // the card moves up again when it loses focus.
     if(g_name_hint_target==kIdEditFileNamePattern||
        g_name_hint_target==kIdEditDesktopNamePattern)
       fy+=NameHintBoxHeight(g_name_hint_target)+S(6);
@@ -1422,7 +1374,6 @@ void BuildSettings(Layout& L) {
            false,true);
   AddCard(L,p,0,y,L.content_w,S(52)+adv_actions_h+S(96));
 }
-// The About card is painted by hand; mirror Paint()'s y-step to size the card and let virtual_h scroll.
 int AboutContentHeight(){
   int h=S(240)+S(24);
   const std::vector<CreditEntry>* lists[4]={&g_authors,&g_trailblazers,
@@ -1444,7 +1395,6 @@ void BuildAbout(Layout& L) {
 }
 void BuildLayout(int cw,int ch) {
   Layout& L=g_layout;
-  // Always derive layout geometry from the real client rect: on classic shells the taller non-client area otherwise pushes footer nav rows under the log bar.
   if(g_hwnd){
     RECT client; ZeroMemory(&client,sizeof(client));
     if(::GetClientRect(g_hwnd,&client)&&client.right>0&&client.bottom>0){
@@ -1485,7 +1435,6 @@ void BuildLayout(int cw,int ch) {
   }
   BuildHome(L); BuildCapture(L); BuildDialog(L);
   BuildToast(L); BuildBalloon(L); BuildUac(L); BuildSettings(L); BuildAbout(L);
-  // Long localized captions get more room when the neighbouring slot is free.
   const int in=S(24);
   for(std::size_t i=0;i<L.controls.size();++i){
     Control& c=L.controls[i];
@@ -1535,7 +1484,6 @@ void ApplyControlLabels(){
     } else ::SetWindowTextW(h,W(T(c.key)));
   }
 }
-// Locale-sorted dropdowns keep a display-index -> original-index map so config indices stay stable.
 std::map<int,std::vector<int> > g_combo_order;
 bool ComboSortable(int id){
   static const int excluded[]={
@@ -1566,8 +1514,6 @@ void SortCombo(int id){
     for(std::size_t k=0;k<s.size();++k)if(!iswdigit(s[k]))numeric=false;
     labels[static_cast<std::size_t>(i)]=s;
   }
-  // Auto / None / Default / Follow-system entries keep their original leading
-  // positions; only the remaining labels are locale-sorted.
   std::vector<int> pinned,rest;
   for(int i=0;i<n;++i){
     if(IsDynamicComboLabel(labels[i]))pinned.push_back(i);
@@ -1674,7 +1620,6 @@ std::wstring LanguageLabel(const std::string& c){
   if(c.empty())return T(keys::kSettingsFollowSystem);
   return Utf8ToWide(LocaleDisplayName(c,g_locale_root));
 }
-// The system ChooseFont dialog supplies both the face and the point size.
 void ShowSystemFontPicker(){
   if(!g_self)return;
   AppConfig* c=g_self->config();
@@ -1780,7 +1725,6 @@ void LoadInstalledApps(){
   }
 }
 
-// Selecting an installed app fills the Toast identity fields on Win8.x.
 void ApplyToastAppListChoice(){
   HWND combo=Ctl(kIdComboToastAppList); if(!combo)return;
   const int sel=static_cast<int>(::SendMessageW(combo,CB_GETCURSEL,0,0));
@@ -1888,7 +1832,6 @@ void FillCombos(){
     kIdComboSpecialStopCount,kIdComboTemplateFormat};
   for(std::size_t i=0;i<sizeof(combos)/sizeof(combos[0]);++i)SortCombo(combos[i]);
 }
-// Preset values render italic; labels are drawn separately and stay upright.
 std::string DefaultEditText(int id){
   static const AppConfig d;
   switch(id){
@@ -1962,13 +1905,13 @@ bool CursorInsideComboList(HWND combo){
   RECT r;
   bool found=false;
   COMBOBOXINFO info; ZeroMemory(&info,sizeof(info)); info.cbSize=sizeof(info);
-  if(::SendMessageW(combo,0x0164,0,   // CB_GETCOMBOBOXINFO (Vista+)
+  if(::SendMessageW(combo,0x0164,0,
                     reinterpret_cast<LPARAM>(&info))&&
      info.hwndList&&::IsWindowVisible(info.hwndList))
     found=::GetWindowRect(info.hwndList,&r)!=0;
   // Win2000/XP have no CB_GETCOMBOBOXINFO; the dropped-control rect is enough.
   if(!found&&OpenComboDropped(combo))
-    found=::SendMessageW(combo,0x015B,0,  // CB_GETDROPPEDCONTROLRECT
+    found=::SendMessageW(combo,0x015B,0,
                          reinterpret_cast<LPARAM>(&r))!=0;
   if(!found)return false;
   POINT pt;
@@ -1985,7 +1928,6 @@ bool ConfirmAppExit(){
 }
 bool g_exiting=false;
 bool g_end_session=false;
-// One exit path for the title bar, the sidebar and the tray menu.
 void RequestAppExit(bool confirm){
   if(g_exiting)return;
   if(confirm&&!ConfirmAppExit())return;
@@ -2024,7 +1966,7 @@ void SyncControls(){
   SetChecked(kIdToggleSeparate,c.desktop_taskbar_separate);
   SetChecked(kIdToggleDesktopTextShadow,c.desktop_text_shadow);
   SetChecked(kIdToggleNotifyCapture,c.notify_on_capture);
-  SetChecked(kIdToggleExperimentalSort,c.experimental_file_sort);
+  SetChecked(kIdToggleSort,c.sort_by_source);
   SetChecked(kIdToggleCustomFileName,c.custom_file_name);
   SetTextOf(kIdEditFileNamePattern,Utf8ToWide(c.file_name_pattern));
   SetTextOf(kIdEditDesktopNamePattern,Utf8ToWide(c.desktop_name_pattern));
@@ -2124,7 +2066,7 @@ void ReadControls(AppConfig* c){
   if(Ctl(kIdToggleDesktopTextShadow))
     c->desktop_text_shadow=Checked(kIdToggleDesktopTextShadow);
   c->notify_on_capture=Checked(kIdToggleNotifyCapture);
-  c->experimental_file_sort=Checked(kIdToggleExperimentalSort);
+  c->sort_by_source=Checked(kIdToggleSort);
   c->custom_file_name=Checked(kIdToggleCustomFileName);
   if(Ctl(kIdEditFileNamePattern)){
     c->file_name_pattern=TextOf(kIdEditFileNamePattern);
@@ -2154,7 +2096,6 @@ void ReadControls(AppConfig* c){
   const int tk=SelOf(kIdComboTitleIconKind),bk=SelOf(kIdComboBodyIconKind);
   if(tk>=0&&tk<6){c->dialog_title_icon_kind=kIconKinds[tk];c->dialog_custom.title_icon_kind=kIconKinds[tk];}
   if(bk>=0&&bk<6)c->dialog_body_icon_kind=kIconKinds[bk];
-  // The in-window icon kind is the single icon source, as on the Modern line.
   c->dialog_icon=c->dialog_body_icon_kind=="custom"?"none":c->dialog_body_icon_kind;
   {std::string p;int ix;ParseIconSpec(TextOf(kIdEditTitleIcon),&p,&ix);
    c->dialog_custom.title_icon_path=p; c->dialog_custom.title_icon_index=ix;}
@@ -2172,14 +2113,12 @@ void ReadControls(AppConfig* c){
   c->toast.image1.path=TextOf(kIdEditToastImage1);
   if(Ctl(kIdToggleToastShowImage))
     c->toast.show_image=Checked(kIdToggleToastShowImage);
-  // Win8.x has a single image field; keep the second slot and both kinds intact in the shared config.ini for WinUI.
   if(Ctl(kIdEditToastImage2))c->toast.image2.path=TextOf(kIdEditToastImage2);
   const std::vector<std::string>& kinds=ToastImageKinds();
   const int k1=SelOf(kIdComboKind1),k2=SelOf(kIdComboKind2);
   if(k1>=0&&k1<static_cast<int>(kinds.size()))c->toast.image1.kind=kinds[k1];
   if(k2>=0&&k2<static_cast<int>(kinds.size()))c->toast.image2.kind=kinds[k2];
   if(!g_icon_placeholder)c->toast.app_icon=TextOf(kIdEditToastIcon);
-  // Win10/11 has no background-color field; keep the shared config value intact.
   if(Ctl(kIdEditToastBgColor))c->toast.background_color=TextOf(kIdEditToastBgColor);
   c->toast.attribution=TextOf(kIdEditToastAttribution);
   const int li=SelOf(kIdComboLanguage);
@@ -2455,9 +2394,6 @@ std::string PickLocaleExportCode(){
   wc.lpszClassName=cls;
   if(!::RegisterClassExW(&wc)&&::GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)
     return std::string();
-  // Child coordinates are client-relative, so size the window from a fixed
-  // client rect instead of passing client dimensions as window dimensions.
-  // Without AdjustWindowRectEx the caption eats the bottom row of buttons.
   const int cw_client=S(360),ch_client=S(158),pad=S(16);
   const int cw=cw_client-2*pad;
   RECT frame={0,0,cw_client,ch_client};
@@ -2714,8 +2650,6 @@ void ApplyIconPlaceholder(bool focused){
   }
 }
 void RebuildCurrent(){
-  // Deriving the height from content_h used the status height of the previous
-  // layout, so toggling the log bar left an unpainted strip at the bottom.
   RECT client; ZeroMemory(&client,sizeof(client));
   if(g_hwnd&&::GetClientRect(g_hwnd,&client)&&client.right>0&&client.bottom>0){
     Rebuild(client.right,client.bottom);
@@ -2782,8 +2716,6 @@ void DrawButtonItem(DRAWITEMSTRUCT* item){
   DrawTxt(dc,label,item->rcItem,primary?t.accent_text:t.text,g_fonts.ui,
           DT_CENTER|DT_VCENTER|DT_SINGLELINE);
 }
-// A language entry keeps its own script direction even when the UI is LTR;
-// other lists follow the current layout direction.
 bool ComboItemRtl(HWND combo,int index){
   if(combo==Ctl(kIdComboLanguage)&&index>=0&&
      index<static_cast<int>(g_language_codes.size())){
@@ -2820,12 +2752,12 @@ void DrawComboItem(DRAWITEMSTRUCT* item){
 std::wstring NameHintLine(int id,bool available){
   if(!g_self||!g_self->locale())return std::wstring();
   const bool desktop=id==kIdEditDesktopNamePattern;
-  const char* values=desktop?keys::kSettingsNameVarsDesktop:keys::kSettingsNameVarsWindow;
-  const char* required=desktop?keys::kSettingsNameRequiredDesktop:
-                               keys::kSettingsNameRequiredWindow;
+  const char* value=available
+      ?(desktop?kNameVarsDesktop:kNameVarsWindow)
+      :(desktop?kNameRequiredDesktop:kNameRequiredWindow);
   return Utf8ToWide(g_self->locale()->Format(
       available?keys::kSettingsNameHintAvailable:keys::kSettingsNameHintRequired,
-      g_self->locale()->Get(available?values:required)));
+      value));
 }
 AppConfig NameHintConfig(){
   AppConfig c=g_self?*g_self->config():AppConfig();
@@ -2872,7 +2804,6 @@ int TextWidth(HDC dc,const std::wstring& text,HFONT font){
   ::SelectObject(dc,old);
   return sz.cx;
 }
-// Back-and-forth scrolling with a short hold at both ends.
 int MarqueeOffset(int overflow){
   if(overflow<=0)return 0;
   const int hold=10, span=overflow+hold*2;
@@ -2986,12 +2917,8 @@ void Paint(HDC target,int cw,int ch){
             g_classic&&sel?::GetSysColor(COLOR_HIGHLIGHTTEXT):t.nav_text,
             sel?g_fonts.bold:g_fonts.ui,DT_LEFT|DT_VCENTER|DT_SINGLELINE,sel);
   }
-  // Clip to the real window edges; keeping content_y as the top edge left a
-  // blank strip where scrolled cards were cut off instead of reaching the frame.
   ::IntersectClipRect(dc,L.content_x,0,L.content_x+L.content_w,
                       ch-StatusHeight());
-  // Hit targets are rebuilt only while the About page is painted. Leaving the
-  // old rects around made clicks on other pages open stale credit URLs.
   g_links.clear();
   const int ox=L.content_x, oy=L.content_y-g_scroll;
   if(kTitles[g_page]||kSubtitles[g_page]){
@@ -3017,7 +2944,6 @@ void Paint(HDC target,int cw,int ch){
     const Label& l=L.labels[i]; if(l.page!=g_page)continue;
     RECT r={ox+l.x,oy+l.y,ox+l.x+l.w,oy+l.y+l.h};
     HFONT f=l.bold?(l.px>=20?g_fonts.title:g_fonts.bold):(l.px<=12?g_fonts.small:g_fonts.ui);
-    // Formatted labels resolve the current locale at paint time so language switches update them.
     const std::wstring text=l.formatted
         ? Utf8ToWide(g_self->locale()->Format(
               l.key,g_self->locale()->Get(keys::kMetaTranslator)))
@@ -3106,7 +3032,6 @@ void Paint(HDC target,int cw,int ch){
                          :RECT{lx,ly,lx+w,ly+S(20)};
             DrawTxt(dc,label,lr,t.accent,g_fonts.small,
                     DT_LEFT|DT_VCENTER|DT_SINGLELINE);
-            // Only fully visible links may be clickable.
             if(lr.top>=L.content_y&&lr.bottom<=L.content_y+L.content_h&&
                lr.left>=L.content_x&&lr.right<=L.content_x+L.content_w){
               LinkRect link; link.r=lr; link.url=en.url_links[k]; g_links.push_back(link);
@@ -3131,9 +3056,6 @@ void Paint(HDC target,int cw,int ch){
   ::BitBlt(target,0,0,cw,ch,dc,0,0,SRCCOPY);
   ::SelectObject(dc,ob); ::DeleteObject(bmp); ::DeleteDC(dc);
 }
-// Child windows are not clipped by the parent DC. This topmost strip covers
-// the log status bar, so a partially scrolled control can never draw over the
-// window frame. It is exactly as tall as the bar; no blank gap is left above.
 LRESULT CALLBACK FrameOverlayProc(HWND hwnd,UINT message,WPARAM wparam,
                                   LPARAM lparam){
   if(message==WM_PAINT){
@@ -3197,8 +3119,6 @@ void RemoveTrayIcon(){if(g_tray_added){TrayNotify(NIM_DELETE);g_tray_added=false
 // The elevated replacement must never appear behind this window.
 void ElevationHandoff(void*){
   RemoveTrayIcon();
-  // Destroy, not hide: a hidden retiring window still matches the line's
-  // window class and looks like a second app during the handoff.
   if(g_hwnd){::DestroyWindow(g_hwnd);g_hwnd=0;}
 }
 void RestoreMainWindow(){
@@ -3220,7 +3140,6 @@ void ShowTrayMenu(){
 void ApplyUacSignState(const AppConfig* cfg){
   if(!cfg)return;
   const bool sign=cfg->uac_signed;
-  // Unsigned UAC consent only shows the file name; the icon and publisher fields are irrelevant.
   const int signed_ids[]={kIdEditUacName,kIdEditUacPublisher,
                           kIdEditUacIcon,kIdBtnBrowseUacIcon};
   for(std::size_t i=0;i<sizeof(signed_ids)/sizeof(signed_ids[0]);++i){
@@ -3233,7 +3152,6 @@ void ApplyUacSignState(const AppConfig* cfg){
 void SetEnabled(int id,bool on){
   HWND h=Ctl(id); if(h)::EnableWindow(h,on);
 }
-// Option-dependent availability, mirroring the WinUI front end.
 void ApplyDynamicControlState(const AppConfig* cfg){
   if(!cfg)return;
   const bool custom_title=cfg->dialog_title_icon_kind=="custom";
@@ -3274,7 +3192,6 @@ void LayoutControls(){
   const bool narrow=cfg->dialog_titlebar_width=="narrow";
   SetEnabled(kIdBtnPickFont,!narrow);
   SetEnabled(kIdBtnResetFont,!narrow);
-  // Use WM_SETREDRAW plus SetWindowPos(SWP_NOREDRAW | SWP_SHOW/HIDEWINDOW) for the whole child batch; the caller issues one RedrawWindow afterwards.
   ::SendMessageW(g_hwnd,WM_SETREDRAW,FALSE,0);
   // A control dropped from the layout must not keep the HWND it had in an earlier layout.
   std::map<int,bool> active;
@@ -3289,8 +3206,6 @@ void LayoutControls(){
     const Control& c=L.controls[i]; HWND h=Ctl(c.id); if(!h)continue;
     bool show=c.page==g_page;
     const int x=L.content_x+c.x, y=L.content_y+c.y-g_scroll;
-    // Child HWNDs are not clipped by the parent DC. Use the same edges as the
-    // paint clip so a partially scrolled control cannot leave a blank strip.
     const int clip_top=0, clip_bottom=L.ch-StatusHeight();
     if(y+c.h<=clip_top||y>=clip_bottom)show=false;
     if(x<L.content_x||x+c.w>L.content_x+L.content_w)show=false;
@@ -3304,8 +3219,6 @@ void LayoutControls(){
     ::SetWindowPos(h,0,x,y,c.w,win_h,
         SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW|
         SWP_SHOWWINDOW);
-    // Child HWNDs ignore the parent's DC clipping; clip them to the visible
-    // content strip so a partially scrolled control cannot paint over cards.
     if(c.kind!=kCombo){
       const int top=clip_top-y, bottom=clip_bottom-y;
       int mark=-1;
@@ -3330,8 +3243,6 @@ void LayoutControls(){
   PlaceFrameOverlay();
 }
 HWND g_scrollbar=0;
-// A standard WS_VSCROLL bar always sits on the right; RTL uses a child
-// SCROLLBAR control on the left instead and hides the standard one.
 void UpdateScrollBar(){
   if(!g_hwnd||!g_native_controls)return;
   SCROLLINFO si; ZeroMemory(&si,sizeof(si));
@@ -3373,8 +3284,6 @@ LRESULT CALLBACK ChildWheelProc(HWND hwnd,UINT message,WPARAM wparam,
   return ::CallWindowProcW(it==g_child_procs.end()?::DefWindowProcW:it->second,
                            hwnd,message,wparam,lparam);
 }
-// Controls are created lazily so a layout rebuilt after toggling an option can
-// add new fields without recreating the window.
 void CreateLayoutControls(){
   for(std::size_t i=0;i<g_layout.controls.size();++i){
     const Control& c=g_layout.controls[i];
@@ -3389,9 +3298,6 @@ void CreateLayoutControls(){
         if(c.flags==2)style|=ES_READONLY; break;
       case kCombo:
         cls=L"ComboBox";
-        // USER32 caches the owner-draw flag at creation; SetWindowLong later
-        // never makes it send WM_DRAWITEM. Every combo uses the same painter
-        // so the drop-down list matches across the whole window.
         style|=CBS_DROPDOWNLIST|CBS_HASSTRINGS|CBS_OWNERDRAWFIXED; break;
       default:
         if(c.kind==kToggle&&g_native_controls&&!g_classic)
@@ -3401,8 +3307,6 @@ void CreateLayoutControls(){
         else style|=BS_OWNERDRAW;
         break;
     }
-    // USER32 fixes the drop-down list height at creation time; a short initial
-    // height truncates long lists to a few rows on the compact classic window.
     const int initial_h=c.kind==kCombo?S(28)+S(26)*12:S(10);
     HWND child=::CreateWindowExW(RtlControlExStyle(cls),cls,L"",
         RtlControlStyle(style,cls),
@@ -3452,7 +3356,6 @@ void LoadCredits(){
   if(ReadEmbeddedTextByName("contributors.yaml",&text))g_contributors=ParseCreditList(text);
   SortCredits();
 }
-// Draw the standard Windows check box via the visual style API. BS_OWNERDRAW is still a real BUTTON, but letting it paint itself fills the full-width rectangle with COLOR_BTNFACE (the long grey bar).
 typedef void*(WINAPI* FnOpenThemeData)(HWND,const wchar_t*);
 typedef long(WINAPI* FnDrawThemeBackground)(void*,HDC,int,int,const RECT*,
                                             const RECT*);
@@ -3637,11 +3540,9 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
         ::PostMessageW(hwnd,kMsgComboRows,0,lparam);
       if(g_native_controls){
         if(message==WM_CTLCOLORBTN){
-          // WM_CTLCOLORBTN must return the card-colour brush, or the control rectangle becomes a grey bar.
           const Theme t=Palette();
           HDC cdc=reinterpret_cast<HDC>(wparam);
           ::SetTextColor(cdc,t.text); ::SetBkColor(cdc,t.card);
-          // Cache the brush: deleting the previously returned one risks destroying a brush still selected into a DC.
           static HBRUSH native_btn_brush=0;
           static COLORREF native_btn_color=0xFFFFFFFFu;
           if(!native_btn_brush||native_btn_color!=t.card){
@@ -3686,16 +3587,11 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
       return 0;
     }
     case WM_MOUSEACTIVATE:
-      // An activation click on the title bar is eaten by default; then the
-      // matching WM_NCLBUTTONUP has no HTCLOSE state and X needs a second click.
       return MA_ACTIVATE;
     case WM_NCLBUTTONDOWN:
-      // The first activation click can swallow the non-client button sequence;
-      // handle the close button as soon as it is pressed.
       if(wparam==HTCLOSE){::PostMessageW(hwnd,WM_CLOSE,0,0);return 0;}
       break;
     case WM_NCLBUTTONUP:
-      // Close on button-up even when the activation click consumed button-down.
       if(wparam==HTCLOSE){::PostMessageW(hwnd,WM_CLOSE,0,0);return 0;}
       break;
     case WM_ERASEBKGND: return 1;
@@ -3710,7 +3606,6 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
       return 0;
     }
     case WM_MOUSEWHEEL:{
-      // A wheel event only reaches a dropdown list while the cursor is over it.
       HWND focus=::GetFocus();
       if(focus&&focus!=hwnd&&OpenComboAtCursor(focus)){
         g_wheel_dispatch=true;
@@ -3735,7 +3630,6 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
       ::RedrawWindow(hwnd,0,0,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW); return 0;
     }
     case WM_VSCROLL:{
-      // lParam != 0 (lparam here) means a child control (combo list / scroll bar) sent it.
       HWND bar=reinterpret_cast<HWND>(lparam);
       if(bar&&bar!=g_scrollbar)return ::DefWindowProcW(hwnd,message,wparam,lparam);
       if(!g_native_controls)return 0;
@@ -3854,8 +3748,8 @@ void MainWindow::SetStatus(const std::string& text){
 void MainWindow::RefreshTexts(){
   if(!g_hwnd)return;
   ::SetWindowTextW(g_hwnd,L"Crazy Error Asseter");
-  RebuildUiFonts();  // Font family follows the newly selected language.
-  SortCredits();  // Name order follows the newly selected language.
+  RebuildUiFonts();
+  SortCredits();
   FillCombos(); SyncControls(); ApplyControlLabels();
   ::InvalidateRect(g_hwnd,0,FALSE);
 }
@@ -3868,7 +3762,7 @@ void MainWindow::ApplyElevationResumePage(){
   const wchar_t* cmd=::GetCommandLineW();
   const wchar_t* focus=cmd?::wcsstr(cmd,L"--cea-focus="):0;
   if(focus){
-    focus+=12;  // length of "--cea-focus="
+    focus+=12;
     std::wstring name;
     for(int i=0;i<32&&focus[i]&&focus[i]!=L' '&&focus[i]!=L'"';++i)
       name+=focus[i];
@@ -3876,7 +3770,7 @@ void MainWindow::ApplyElevationResumePage(){
   }
   const wchar_t* at=cmd?::wcsstr(cmd,L"--cea-page="):0;
   if(!at)return;
-  at+=11;  // length of "--cea-page="
+  at+=11;
   if(::wcsncmp(at,L"uac",3)==0)g_page=kPageUac;
   else if(::wcsncmp(at,L"settings",8)==0)g_page=kPageSettings;
   else return;
@@ -3943,8 +3837,6 @@ int MainWindow::Show(std::string* diagnostic){
   Rebuild(w,h);
   AddTrayIcon();
   ::ShowWindow(hwnd,SW_SHOWNORMAL); ::UpdateWindow(hwnd);
-  // The launcher owns the foreground thread. Without attaching to it, the
-  // first click only activates this window and X appears dead once per start.
   {
     HWND fg=::GetForegroundWindow();
     const DWORD fg_thread=fg?::GetWindowThreadProcessId(fg,0):0;

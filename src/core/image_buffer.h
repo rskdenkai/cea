@@ -6,7 +6,6 @@
 
 namespace cea {
 
-// Platform-neutral RGBA8 buffer; no Win32 or third-party image dependency.
 struct RgbaImage {
   unsigned int width;
   unsigned int height;

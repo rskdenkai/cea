@@ -146,7 +146,6 @@ Status ShowCustomDialog(const DialogCustomization& custom,
   params.lpszCaption = title.c_str();
   const bool use_body_icon = !custom.body_icon_path.empty();
   params.dwStyle = style | (use_body_icon ? MB_USERICON : 0);
-  // MB_USERICON needs lpszIcon; a placeholder lets the system create the SS_ICON control the WH_CBT hook replaces.
   params.lpszIcon = use_body_icon ? MAKEINTRESOURCEW(32512) : 0;
   params.dwContextHelpId = 0;
   params.lpfnMsgBoxCallback = 0;

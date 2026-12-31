@@ -61,8 +61,6 @@ bool NamedCodeLess(const NamedCode& a, const NamedCode& b) {
   return a.code < b.code;
 }
 
-// Menus follow the localized "language" metadata of each file, not its code;
-// UTF-8 byte order matches Unicode code point order for these names.
 std::vector<std::string> SortByDisplayName(
     const std::vector<std::string>& codes, const std::string& external_root) {
   std::vector<NamedCode> named;
@@ -79,10 +77,8 @@ std::vector<std::string> SortByDisplayName(
   return sorted;
 }
 
-}  // namespace
+}
 
-// version.txt is the single version source: "1.0" is a release, "1.0a"/"1.0b"
-// are alpha/beta. Any other suffix behaves like a release (no external files).
 VersionChannel EmbeddedVersionChannel() {
   const std::string version = EmbeddedVersion();
   if (version.empty() || !IsAlpha(version[version.size() - 1])) {
@@ -98,8 +94,6 @@ VersionChannel EmbeddedVersionChannel() {
 }
 
 bool ExternalLocaleEnabled() {
-  // Loose <program root>\lang\*.json files always override embedded locales.
-  // The release bundle ships no lang folder; translators create it manually.
   return true;
 }
 

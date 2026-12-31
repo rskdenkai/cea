@@ -17,6 +17,17 @@
 #include <cstdio>
 
 namespace cea {
+
+const char* const kNameTokenApp = "AppName";
+const char* const kNameTokenProcess = "AppProcessName";
+const char* const kNameTokenTime = "time";
+const char* const kNameTokenIndex = "index";
+const char* const kNameTokenPart = "part";
+const char* const kNameVarsDesktop = "time, index, part";
+const char* const kNameVarsWindow = "AppName, AppProcessName, time, index";
+const char* const kNameRequiredDesktop = "part";
+const char* const kNameRequiredWindow = "index";
+
 namespace {
 
 const char* const kAllowedSeparators = ".-_ ()[]+~,'";
@@ -44,9 +55,6 @@ std::string Four(int value) {
   return std::string(buffer);
 }
 
-// The OS short-date pattern (Region > Formats > Short date) decides whether
-// YYYY carries an era. GetDateFormatW then applies the user's calendar, so
-// wareki, Buddhist, ROC and Gregorian years all work without per-locale code.
 std::wstring ShortDateYearPicture() {
   wchar_t picture[128] = {0};
   const int length = ::GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE,
@@ -73,7 +81,6 @@ std::string LocalizedYear(const SYSTEMTIME& now) {
 }
 
 std::string WeekdayToken(int weekday, const std::string& language) {
-  // SYSTEMTIME::wDayOfWeek: 0 = Sunday.
   static const char* const kEnglish[] = {"Sun", "Mon", "Tue", "Wed",
                                          "Thu", "Fri", "Sat"};
   static const char* const kChinese[] = {"\xE6\x97\xA5", "\xE4\xB8\x80",
@@ -142,7 +149,7 @@ std::wstring WideDir(const std::string& path) {
   return wide;
 }
 
-}  // namespace
+}
 
 const char* const kCategoryDialogs = "Dialogs";
 const char* const kCategoryExplorer = "Explorer";
@@ -160,7 +167,7 @@ const OutputPolicy& CurrentOutputPolicy() { return g_policy; }
 
 void ApplyOutputPolicy(const AppConfig& config) {
   OutputPolicy policy;
-  policy.classify = config.experimental_file_sort;
+  policy.classify = config.sort_by_source;
   policy.custom_name = config.custom_file_name;
   if (!config.file_name_pattern.empty())
     policy.window_pattern = config.file_name_pattern;
@@ -225,8 +232,6 @@ std::string FormattedTimeToken(const std::string& format,
     if (StartsWithToken(format, i, "dd")) {
       out += WeekdayToken(now.wDayOfWeek, language); i += 2; continue;
     }
-    // Only legal, filename-safe separators pass; stray letters/digits are
-    // ignored so the format can never inject an arbitrary name fragment.
     if (IsSeparator(format[i])) out.push_back(format[i]);
     ++i;
   }
@@ -239,22 +244,24 @@ std::vector<std::string> NameHintDetailLines(const AppConfig& config,
   std::vector<std::string> lines;
   if (!desktop) {
     lines.push_back(locale.Format(keys::kSettingsNameHintApp,
-                                  "Crazy Error Asseter"));
-    lines.push_back(locale.Format(keys::kSettingsNameHintProcess, "CEA.exe"));
+                                  kNameTokenApp, "Crazy Error Asseter"));
+    lines.push_back(locale.Format(keys::kSettingsNameHintProcess,
+                                  kNameTokenProcess, "CEA.exe"));
   }
   const std::string format = config.file_name_time_format.empty()
       ? std::string("YYYYMMDD_HHMMSS") : config.file_name_time_format;
   const std::string language = config.language.empty() ||
       config.language == "auto" ? SystemLanguageCode() : config.language;
-  lines.push_back(locale.Format(keys::kSettingsNameHintTime,
+  lines.push_back(locale.Format(keys::kSettingsNameHintTime, kNameTokenTime,
                                 FormattedTimeToken(format, language)));
   const std::string focused = config.file_name_focused.empty()
       ? std::string("A") : config.file_name_focused;
   const std::string unfocused = config.file_name_unfocused.empty()
       ? std::string("B") : config.file_name_unfocused;
-  lines.push_back(locale.Format(keys::kSettingsNameHintIndex,
+  lines.push_back(locale.Format(keys::kSettingsNameHintIndex, kNameTokenIndex,
       "\"" + focused + "\", \"" + unfocused + "\""));
-  if (desktop) lines.push_back(locale.Get(keys::kSettingsNameHintPart));
+  if (desktop) lines.push_back(locale.Format(keys::kSettingsNameHintPart,
+                                             kNameTokenPart));
   return lines;
 }
 
@@ -275,21 +282,18 @@ std::string CustomCaptureName(const std::string& pattern,
                                                                  : process_name);
   const std::string time_value = FormattedTimeToken(g_policy.time_format,
                                                     g_policy.language);
-  text = ReplaceToken(text, "AppName", app);
-  text = ReplaceToken(text, "AppProcessName", process);
-  text = ReplaceToken(text, "time", time_value);
-  text = ReplaceToken(text, "index", SafeFileStem(index));
-  text = ReplaceToken(text, "part", SafeFileStem(part));
-  // index is mandatory for window shots, part for desktop shots.
-  if (desktop && !HasToken(pattern, "part")) text += "_" + SafeFileStem(part);
-  if (!desktop && !HasToken(pattern, "index")) text += "_" + SafeFileStem(index);
+  text = ReplaceToken(text, kNameTokenApp, app);
+  text = ReplaceToken(text, kNameTokenProcess, process);
+  text = ReplaceToken(text, kNameTokenTime, time_value);
+  text = ReplaceToken(text, kNameTokenIndex, SafeFileStem(index));
+  text = ReplaceToken(text, kNameTokenPart, SafeFileStem(part));
+  if (desktop && !HasToken(pattern, kNameTokenPart)) text += "_" + SafeFileStem(part);
+  if (!desktop && !HasToken(pattern, kNameTokenIndex)) text += "_" + SafeFileStem(index);
   std::string stem = SafeFileStem(text);
   const std::size_t dot = stem.rfind('.');
   const std::string suffix = dot == std::string::npos
       ? std::string() : stem.substr(dot);
   const bool png = suffix == ".png" || suffix == ".PNG";
-  // Captures are always PNG. Only a known image extension is stripped; a dot
-  // inside a time format (2026.12.30) must stay part of the name.
   if (!png && (suffix == ".jpg" || suffix == ".jpeg" || suffix == ".bmp" ||
                suffix == ".gif" || suffix == ".tif" || suffix == ".xml")) {
     stem.erase(dot);
@@ -305,7 +309,7 @@ std::string IndexLabelForSuffix(const char* suffix) {
       ? std::string("A") : g_policy.focused_label;
   if (value == "B") return g_policy.unfocused_label.empty()
       ? std::string("B") : g_policy.unfocused_label;
-  return value;  // "mask" and any other variant keep their legacy label.
+  return value;
 }
 
 std::string ScreenCaptureFileName(const std::string& base_name, bool taskbar,
@@ -387,8 +391,6 @@ std::string CategoryForWindow(void* hwnd, int width, int height) {
   wchar_t cls[128] = {0};
   ::GetClassNameW(target, cls, 128);
   const std::string process = ProcessNameForWindow(hwnd);
-  // Windows 8+ toast hosts are CoreWindows owned by the shell experience;
-  // classic balloon tips are tooltips_class32. Both are notification sources.
   const bool core_window = ::lstrcmpW(cls, L"Windows.UI.Core.CoreWindow") == 0;
   const bool shell_host =
       process == "shellexperiencehost.exe" ||
@@ -410,7 +412,6 @@ std::string CategoryForWindow(void* hwnd, int width, int height) {
       height = rect.bottom - rect.top;
     }
   }
-  // Compact windows are dialogs; larger ones stay in the root ("Others").
   if (width > 0 && height > 0 && width <= 800 && height <= 600) {
     return kCategoryDialogs;
   }
@@ -428,4 +429,4 @@ std::string CategorizedDir(const std::string& output_dir,
   return JoinPath(output_dir, category);
 }
 
-}  // namespace cea
+}

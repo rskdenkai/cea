@@ -77,7 +77,7 @@ void InitChildJob() {
   const bool existing = g_child_job && ::GetLastError() == ERROR_ALREADY_EXISTS;
   if (existing) {
     cea::DiagLogf("JOB", "joined existing launcher job (limits untouched)");
-    return;  // Never re-arm KILL_ON_JOB_CLOSE after an elevation handoff.
+    return;
   }
   if (!g_child_job) g_child_job = create(0, 0);
   if (!g_child_job) return;
@@ -96,7 +96,7 @@ void InitChildJob() {
   };
   struct ExtendedLimit {
     BasicLimit basic;
-    unsigned long long io[6];  // IO_COUNTERS
+    unsigned long long io[6];
     std::size_t process_memory;
     std::size_t job_memory;
     std::size_t peak_process_memory;
@@ -231,8 +231,6 @@ bool RunRuntimeInstall(const std::wstring& runtime_dir, bool elevated) {
   info.cbSize = sizeof(info);
   info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
   if (elevated) info.lpVerb = L"runas";
-  // Both strings must outlive ShellExecuteExW: c_str() of a temporary wstring
-  // leaves lpFile dangling and the shell reports a garbled file name.
   const std::wstring host = PowerShellHost();
   const std::wstring params = RuntimeInstallParameters(runtime_dir, elevated);
   info.lpFile = host.c_str();
@@ -248,9 +246,6 @@ bool RunRuntimeInstall(const std::wstring& runtime_dir, bool elevated) {
 }
 
 bool InstallRuntime(const std::wstring& runtime_dir) {
-  // Silent per-user deployment first; only a real failure asks for elevation
-  // so an already-installed runtime never triggers a UAC prompt. The script
-  // verifies the framework package before reporting success.
   if (RunRuntimeInstall(runtime_dir, false)) return true;
   return RunRuntimeInstall(runtime_dir, true);
 }
@@ -295,7 +290,6 @@ BOOL CALLBACK FindAnyModernWindow(HWND hwnd, LPARAM data) {
   wchar_t cls[64] = {0};
   ::GetClassNameW(hwnd, cls, 64);
   if (::lstrcmpW(cls, L"WinUIDesktopWin32WindowClass") != 0) return TRUE;
-  // WinUI 3 is a shared class; only a CEA-titled window is our instance.
   wchar_t title[128] = {0};
   ::GetWindowTextW(hwnd, title, 128);
   if (::lstrcmpW(title, L"Crazy Error Asseter") != 0) return TRUE;
@@ -508,10 +502,6 @@ int main(int argc, char** argv) {
       CloseChildJob();
       return 0;
     }
-    // Medium-integrity consent helper: an elevated CEA starts this launcher with
-    // the shell's token, then ShellExecuteEx("runas") from here. Only the Shell
-    // API goes through AppInfo and shows the consent UI; CreateProcess on a
-    // requireAdministrator manifest returns ERROR_ELEVATION_REQUIRED (740).
     const char kConsent[] = "--cea-uac-consent=";
     const std::size_t prefix = sizeof(kConsent) - 1;
     if (arg.compare(0, prefix, kConsent) == 0) {
@@ -546,8 +536,6 @@ int main(int argc, char** argv) {
     const std::wstring exe_dir = WidePath(paths.exe_dir);
     const bool is64 = Is64BitOs();
     const bool relive_os = cea::caps::IsReliveOs(version);
-    // WinUI 3 is x64-only. A 32-bit system (or a Win10 modern failure) falls
-    // back to the matching Legacy front end instead of the in-process window.
     const std::wstring legacy_exe = exe_dir + L"\\core\\legacy\\" +
         (is64 ? L"legacy.exe" : L"legacy_x86.exe");
     if (is64 && cea::caps::IsModernOs(version)) {

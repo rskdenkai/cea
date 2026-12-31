@@ -24,7 +24,6 @@ OverlayState* g_state = 0;
 
 const BYTE kOverlayAlpha = 150;
 
-// Use a private completion message: PostQuitMessage() would tear down the WinUI dispatcher too.
 const UINT kOverlayDone = WM_APP + 11;
 
 BOOL CALLBACK FindWindowUnderCursor(HWND hwnd, LPARAM data) {

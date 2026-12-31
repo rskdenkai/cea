@@ -60,11 +60,9 @@ const DWORD kProvRsaAes = 24;
 const ALG_ID kCalgSha256 = 0x800C;
 const DWORD kRtIcon = 3;
 const DWORD kRtGroupIcon = 14;
-// Embedded in the certificate subject so cleanup only removes CEA's own certs.
 const wchar_t kCertMarker[] = L"CEA UAC Temporary Signing";
 const wchar_t kCertContainer[] = L"CEA-UAC-Signing";
 
-// Structures from mssign32.h are absent from the MinGW/WinUI SDK headers.
 struct SignerFileInfo { DWORD cbSize; LPCWSTR pwszFileName; HANDLE hFile; };
 struct SignerSubjectInfo {
   DWORD cbSize; DWORD* pdwIndex; DWORD dwSubjectChoice;
@@ -84,9 +82,6 @@ struct SignerSignatureInfo {
   DWORD cbSize; ALG_ID algidHash; DWORD dwAttrChoice; void* pAttrAuthcode;
   PCRYPT_ATTRIBUTES psAuthenticated; PCRYPT_ATTRIBUTES psUnauthenticated;
 };
-// mssign32.h: 9 parameters; the last one is SIGNER_CONTEXT**. Calling the
-// 8-parameter shape left the callee reading a garbage stack slot for it and
-// could crash on Win8/Win10 when signing a generated UAC sample.
 typedef HRESULT(WINAPI* FnSignerSignEx)(DWORD, SignerSubjectInfo*, SignerCert*,
                                         SignerSignatureInfo*, void*, LPCWSTR,
                                         void*, void*, void*);
@@ -167,9 +162,6 @@ void SetErr(std::string* out, const std::string& text) {
   if (out) *out = text;
 }
 
-// PrepareUacCertificate (startup), GenerateUacSample (UI) and the deferred
-// cleanup thread all touch the same CryptoAPI key container. Concurrent access
-// is what made Win8/Win10 crash while generating a signed UAC sample.
 class CertLock {
  public:
   CertLock() : handle_(::CreateMutexW(0, FALSE, L"Local\\CEA_UAC_CertLock")) {
@@ -184,7 +176,6 @@ class CertLock {
   HANDLE handle_;
 };
 
-// A copy of a signed PE must lose its certificate table before resources change.
 bool StripSignature(const std::wstring& path) {
   DynamicLibrary imagehlp;
   if (!imagehlp.Open("imagehlp.dll")) return false;
@@ -306,8 +297,6 @@ std::size_t ResourceDirEntry(const std::vector<unsigned char>& b,
   return 0;
 }
 
-// BeginUpdateResourceW rebuilds .rsrc and corrupts MinGW PEs with many sections;
-// rewriting the resource payload in place keeps the PE layout (and signing) valid.
 std::size_t FindNamedResourceDataEntry(const std::vector<unsigned char>& b,
                                        DWORD rsrc_ptr, DWORD type_id,
                                        DWORD name_id, WORD* language) {
@@ -374,8 +363,6 @@ bool ReplaceManifestPayload(std::vector<unsigned char>& b, DWORD rsrc_ptr,
   return true;
 }
 
-// Replaces the executable icon in place: the group icon points only to RT_ICON id 7,
-// whose payload slot is the largest one shipped in CEA.exe.
 bool ApplyCustomIcon(std::vector<unsigned char>& pe, DWORD rsrc_ptr,
                      DWORD rsrc_va, const std::string& icon_spec) {
   std::vector<unsigned char> icon;
@@ -409,10 +396,10 @@ bool ApplyCustomIcon(std::vector<unsigned char>& pe, DWORD rsrc_ptr,
   std::vector<unsigned char> image(icon.begin() + offset,
                                    icon.begin() + offset + bytes);
   std::vector<unsigned char> group(20, 0);
-  group[2] = 1;  // idType = 1 (icon)
-  group[4] = 1;  // idCount = 1
+  group[2] = 1;
+  group[4] = 1;
   for (int i = 0; i < 12; ++i) group[6 + i] = icon[e + i];
-  group[18] = 7;  // nID = 7
+  group[18] = 7;
   return ReplaceNamedResourcePayload(pe, rsrc_ptr, rsrc_va, kRtIcon, 7, image) &&
          ReplaceNamedResourcePayload(pe, rsrc_ptr, rsrc_va, kRtGroupIcon, 1,
                                     group);
@@ -465,14 +452,11 @@ bool PatchResources(const std::wstring& path, const std::wstring& description,
       version_lang);
   if (!ReplaceResourcePayload(bytes, rsrc_ptr, rsrc_va, kRtVersion, ver))
     return false;
-  // Win8/8.1 builds a different SxS activation context for a patched embedded
-  // manifest, so those systems request consent with the "runas" verb instead.
   if (patch_manifest) {
     const std::vector<unsigned char> manifest = Utf8Bytes(kRequireAdminManifest);
     if (!ReplaceManifestPayload(bytes, rsrc_ptr, rsrc_va, manifest))
       return false;
   }
-  // Custom icon works with and without signing; only apply when a file was chosen.
   if (!icon_spec.empty() &&
       !ApplyCustomIcon(bytes, rsrc_ptr, rsrc_va, icon_spec)) return false;
   file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, 0, OPEN_EXISTING,
@@ -509,10 +493,6 @@ struct UacSampleLaunch {
   bool use_verb;
 };
 
-// A requireAdministrator child launched by an already-elevated CEA inherits the
-// high integrity token, so Windows never shows the consent UI. Duplicate the
-// shell's medium-integrity token (the documented way to run an unelevated
-// process from an elevated one) and start the sample from that context.
 typedef BOOL(WINAPI* FnOpenProcessToken)(HANDLE, DWORD, HANDLE*);
 typedef BOOL(WINAPI* FnDuplicateTokenEx)(HANDLE, DWORD, LPSECURITY_ATTRIBUTES,
                                          int, int, HANDLE*);
@@ -544,7 +524,6 @@ HANDLE MediumIntegrityToken() {
     return 0;
   }
   ::CloseHandle(shell_process);
-  // TokenPrimary + SecurityImpersonation lets CreateProcessWithTokenW use it.
   HANDLE primary = 0;
   const BOOL ok = duplicate(source,
       0x0002 | 0x0008 | 0x0001 | 0x0080 | 0x0100,
@@ -585,10 +564,6 @@ bool StartWithMediumToken(HANDLE token, const std::wstring& file,
 }
 
 bool LaunchUnelevatedSample(const std::wstring& path) {
-  // CreateProcessWithTokenW cannot start a requireAdministrator executable:
-  // it returns ERROR_ELEVATION_REQUIRED (740) and shows no consent UI. Start a
-  // medium-integrity CEA.exe instead; that helper calls ShellExecuteEx("runas"),
-  // which is the only path through AppInfo that raises the UAC dialog.
   const std::wstring launcher = FindTemplate();
   DiagLogf("CONSENT", "helper launcher=%s target=%s",
            WideToUtf8(launcher).c_str(), WideToUtf8(path).c_str());
@@ -608,9 +583,6 @@ bool LaunchUnelevatedSample(const std::wstring& path) {
 }
 
 DWORD WINAPI UacSampleLaunchThread(void* raw) {
-  // ShellExecuteEx with SEE_MASK_NOASYNC may activate shell extensions; COM
-  // must be initialised on this worker thread (Win8 reports a crashed front
-  // end otherwise).
   const HRESULT com = ::CoInitializeEx(0, 0x2 /* COINIT_APARTMENTTHREADED */);
   UacSampleLaunch* launch = static_cast<UacSampleLaunch*>(raw);
   // Without an unelevated context an elevated CEA silently starts the sample
@@ -638,7 +610,7 @@ DWORD WINAPI UacSampleLaunchThread(void* raw) {
   }
   (void)started;
   delete launch;
-  if (com == 0 || com == 1) ::CoUninitialize();  // S_OK / S_FALSE
+  if (com == 0 || com == 1) ::CoUninitialize();
   return 0;
 }
 
@@ -662,7 +634,6 @@ bool MakeCert(CertContext* out, const std::wstring& publisher,
   FnCertSetCertificateContextProperty set_prop =
       c.ProcAs<FnCertSetCertificateContextProperty>(
           "CertSetCertificateContextProperty");
-  // CryptAcquireContextW lives in advapi32.dll, not crypt32.dll.
   if (!out->advapi32.Open("advapi32.dll")) {
     *error = L"advapi32.dll unavailable"; return false;
   }
@@ -671,8 +642,6 @@ bool MakeCert(CertContext* out, const std::wstring& publisher,
   if (!str_to_name || !create || !encode || !set_prop || !acquire) {
     *error = L"certificate API unavailable"; return false;
   }
-  // Organization marks CEA's temporary certificates for cleanup; CN stays the
-  // publisher shown by the UAC consent UI.
   const std::wstring subject =
       L"CN=" + publisher + L", O=" + kCertMarker;
   BYTE name_buffer[512] = {0};
@@ -725,7 +694,6 @@ bool MakeCert(CertContext* out, const std::wstring& publisher,
   end.wYear = static_cast<WORD>(end.wYear + 5);
   out->cert = create(0, &name_blob, 0, &kpi, &alg, &now, &end, &extensions);
   if (!out->cert) {
-    // Reuse the one key container for the whole session.
     kpi.dwFlags = 0;
     out->cert = create(0, &name_blob, 0, &kpi, &alg, &now, &end, &extensions);
   }
@@ -809,10 +777,6 @@ bool TrustCert(CertContext* ctx, std::wstring* error) {
       c.ProcAs<FnCertAddCertificateContextToStore>(
           "CertAddCertificateContextToStore");
   FnCertCloseStore close = c.ProcAs<FnCertCloseStore>("CertCloseStore");
-  // Adding a new root authority to CurrentUser\Root always raises the CryptoAPI
-  // "Security Warning: Do you want to install this certificate?" dialog.
-  // LocalMachine\Root is silent and is writable only with elevation, so it is
-  // the sole store used here: no confirmation prompt in either privilege state.
   if (!open || !add || !IsCeaElevated()) {
     *error = L"administrator rights required to trust the signing certificate";
     return false;
@@ -850,7 +814,6 @@ std::wstring UacTempDir() {
   return Join(std::wstring(temp, length), L"CEA_UAC");
 }
 
-// Unsigned UAC shows the executable file name, so let the user choose it.
 std::wstring NextOutputPath(const std::wstring& dir,
                             const std::wstring& custom) {
   std::wstring base;
@@ -881,7 +844,7 @@ std::wstring NextOutputPath(const std::wstring& dir,
   return std::wstring();
 }
 
-}  // namespace
+}
 
 bool IsUacSupported() {
   OSVERSIONINFOW info;
@@ -926,7 +889,7 @@ bool IsCeaElevated() {
   FnOpenProcessToken open_token = advapi.ProcAs<FnOpenProcessToken>("OpenProcessToken");
   FnGetTokenInformation get_info =
       advapi.ProcAs<FnGetTokenInformation>("GetTokenInformation");
-  if (!open_token || !get_info) return false;  // Pre-Vista has no UAC.
+  if (!open_token || !get_info) return false;
   HANDLE token = 0;
   if (!open_token(::GetCurrentProcess(), 0x0008 /* TOKEN_QUERY */, &token))
     return false;
@@ -997,7 +960,6 @@ std::wstring ExeDirectory(const std::wstring& path) {
   return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
 }
 
-// The GUI-less elevation broker sits next to the Legacy front ends.
 std::wstring FindPrivilegeHost(const std::wstring& exe) {
   std::wstring dir = ExeDirectory(exe);
   if (dir.empty()) return std::wstring();
@@ -1033,22 +995,17 @@ bool RestartSelfElevated(void* owner_hwnd, const wchar_t* line,
               static_cast<unsigned long>(::GetCurrentProcessId()));
   std::wstring params = L"--cea-elevated-restart=1 --cea-wait-pid=";
   params += pid_text;
-  // The universal launcher would otherwise dispatch to a different line on
-  // Win10+; keep the elevated replacement on the front end being restarted.
   const wchar_t* leaf = path + length;
   while (leaf > path && leaf[-1] != L'\\' && leaf[-1] != L'/') --leaf;
   if (::_wcsicmp(leaf, L"CEA.exe") == 0 && line) {
     if (::lstrcmpW(line, L"Relive") == 0) params += L" -relive";
     else if (::lstrcmpW(line, L"Win32") == 0) params += L" -win32";
   }
-  // The elevated replacement resumes on the page the button was pressed on.
   if (page && (::lstrcmpW(page, L"uac") == 0 ||
                ::lstrcmpW(page, L"settings") == 0)) {
     params += L" --cea-page=";
     params += page;
   }
-  // A dedicated GUI-less host starts the elevated Legacy front end only after
-  // this process is gone, so no two windows can coexist during the handoff.
   const std::wstring host = (line && ::lstrcmpW(line, L"Win32") == 0)
       ? FindPrivilegeHost(path) : std::wstring();
   std::wstring host_params;
@@ -1067,8 +1024,6 @@ bool RestartSelfElevated(void* owner_hwnd, const wchar_t* line,
   SHELLEXECUTEINFOW info;
   ZeroMemory(&info, sizeof(info));
   info.cbSize = sizeof(info);
-  // Complete the launch before this process exits; the replacement waits for
-  // this PID to disappear before it creates any window.
   info.fMask = SEE_MASK_NOASYNC;
   info.hwnd = static_cast<HWND>(owner_hwnd);
   info.lpVerb = L"runas";
@@ -1084,7 +1039,6 @@ bool RestartSelfElevated(void* owner_hwnd, const wchar_t* line,
     cea::EndElevationHandoff();
     return false;
   }
-  // No overlapping windows and no stale tray icon during the handoff.
   if (g_handoff_hook) g_handoff_hook(owner_hwnd);
   else if (owner_hwnd) ::ShowWindow(static_cast<HWND>(owner_hwnd), SW_HIDE);
   cea::ReleaseSingleInstance();
@@ -1101,7 +1055,6 @@ namespace {
 volatile long g_cleanup_pending = 0;
 
 DWORD WINAPI UacCertCleanupThread(void*) {
-  // The consent dialog reads the certificate when it opens; delete it afterwards.
   ::Sleep(15000);
   CertLock lock;
   CleanupUacCertificates();
@@ -1117,7 +1070,6 @@ void ScheduleUacCertificateCleanup() {
   else ::InterlockedExchange(&g_cleanup_pending, 0);
 }
 
-// Silent certificate install: only possible when CEA itself is elevated.
 namespace {
 DWORD WINAPI UacCertPrepareThread(void*) {
   CertLock lock;
@@ -1129,7 +1081,6 @@ DWORD WINAPI UacCertPrepareThread(void*) {
     ::SHCreateDirectoryExW(0, dir.c_str(), 0);
     WriteCertFile(Join(dir, L"CEA_UAC_cert.cer"), ctx.cert);
   }
-  // LocalMachine\Root only: no CryptoAPI security-warning confirmation.
   TrustCert(&ctx, &err);
   FreeCert(&ctx);
   return 0;
@@ -1138,8 +1089,6 @@ DWORD WINAPI UacCertPrepareThread(void*) {
 
 void PrepareUacCertificate() {
   if (!IsUacSupported() || !IsCeaElevated()) return;
-  // Background work keeps the consent dialog and the UI responsive, and no
-  // manual confirmation is needed once CEA has administrator rights.
   HANDLE thread = ::CreateThread(0, 0, UacCertPrepareThread, 0, 0, 0);
   if (thread) ::CloseHandle(thread);
   else UacCertPrepareThread(0);
@@ -1221,16 +1170,11 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
     DiagLogf("UAC", "generate: trusted=%d err=%s", result->trusted ? 1 : 0,
              WideToUtf8(err).c_str());
     FreeCert(&ctx);
-    // The consent dialog reads the certificate when it opens; remove it later
-    // from a background timer so no manual cleanup is ever needed.
     ScheduleUacCertificateCleanup();
   }
   result->exe_path = WideToUtf8(dest);
   DiagLogf("UAC", "generate: done %s", result->exe_path.c_str());
   if (!options.launch) return true;
-  // The consent UI runs on the secure desktop. Waiting for ShellExecuteEx on
-  // the UI thread made Win8 report the front end as "stopped working", so the
-  // launch is handed to a worker thread and the caller returns immediately.
   auto* launch = new UacSampleLaunch;
   launch->path = dest;
   launch->use_verb = win8_family;
@@ -1260,4 +1204,4 @@ void CleanupUacSamples() {
   ::RemoveDirectoryW(dir.c_str());
 }
 
-}  // namespace cea
+}

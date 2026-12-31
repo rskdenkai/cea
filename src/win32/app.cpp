@@ -419,8 +419,6 @@ Status Win32App::ShowNotification(BalloonPresenter* presenter,
 }
 
 void Win32App::OnShowNotification() {
-  // Fresh registration on every generation clears stale identities and lets
-  // the edited source name appear instead of the shell's cached one.
   std::string cleanup;
   UnregisterUserAppIdentities(&cleanup);
   RegisterToastIdentity();
@@ -439,7 +437,6 @@ void Win32App::OnRestartElevated() {
 }
 
 void Win32App::OnConfigEdited() {
-  // Win32/Relive have no dark mode.
   cea::ApplyOutputPolicy(config_);
 }
 

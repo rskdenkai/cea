@@ -6,12 +6,6 @@
 
 namespace cea {
 
-// Simple list format for author.yaml / specthanks.yaml / contributors.yaml:
-// { "username":"name"; "avatar":"a.png"; "content":"text"; "url_name":"Website"; "url_link":"https://..." }, ...
-// A leading block may declare URL shortcuts: { "gh":"GitHub", "https://github.com/*"; }
-// A bare "url_name":gh then uses that label and expands "*" with the matching
-// "url_link" value; a quoted name and a full URL are used unchanged.
-// "username.xx-XX" / "content.xx-XX" override the name / description; ";" ends a field, "," separates values.
 struct CreditEntry {
   std::string username;
   std::string avatar;
@@ -32,7 +26,6 @@ std::string CreditDisplayName(const CreditEntry& entry,
 std::string CreditDisplayContent(const CreditEntry& entry,
                                  const std::string& language);
 
-// Sorts one credit list by its localized display name using the OS collation for that language.
 void SortCreditList(std::vector<CreditEntry>* entries,
                     const std::string& language);
 

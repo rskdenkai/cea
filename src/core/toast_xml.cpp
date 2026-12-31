@@ -56,7 +56,6 @@ std::vector<std::string> SplitOptions(const std::string& text) {
   std::vector<std::string> options;
   std::string::size_type start = 0;
   while (start <= text.size()) {
-    // One item per line, or separated by "|" / "," for compact input.
     const std::string::size_type bar = text.find_first_of("|,\r\n", start);
     std::string item = text.substr(start, bar == std::string::npos
         ? std::string::npos : bar - start);
@@ -72,11 +71,8 @@ std::vector<std::string> SplitOptions(const std::string& text) {
   return options;
 }
 
-// Win8.x accepts only legacy templates and one <image id="1">; the 2012 schema has <commands> but no <actions>.
-// Custom labels travel in launch and body; the second image slot is kept only for configs shared with WinUI.
 std::string BuildLegacyXml(const ToastRegions& regions) {
   const ToastImageSlot* image = 0;
-  // Win8.x exposes exactly one image slot on the left.
   if (regions.show_image && !regions.image1.path.empty())
     image = &regions.image1;
   const bool has_commands =
