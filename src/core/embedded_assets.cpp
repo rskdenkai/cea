@@ -12,6 +12,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace cea {
 namespace {
@@ -47,6 +49,34 @@ std::string ReadExternalLocale(const std::string& root,
     return std::string();
   }
   return text;
+}
+
+struct NamedCode {
+  std::string name;
+  std::string code;
+};
+
+bool NamedCodeLess(const NamedCode& a, const NamedCode& b) {
+  if (a.name != b.name) return a.name < b.name;
+  return a.code < b.code;
+}
+
+// Menus follow the localized "language" metadata of each file, not its code;
+// UTF-8 byte order matches Unicode code point order for these names.
+std::vector<std::string> SortByDisplayName(
+    const std::vector<std::string>& codes, const std::string& external_root) {
+  std::vector<NamedCode> named;
+  named.reserve(codes.size());
+  for (std::size_t i = 0; i < codes.size(); ++i) {
+    NamedCode entry = {LocaleDisplayName(codes[i], external_root), codes[i]};
+    named.push_back(entry);
+  }
+  std::sort(named.begin(), named.end(), NamedCodeLess);
+  std::vector<std::string> sorted;
+  sorted.reserve(named.size());
+  for (std::size_t i = 0; i < named.size(); ++i)
+    sorted.push_back(named[i].code);
+  return sorted;
 }
 
 }  // namespace
@@ -132,7 +162,7 @@ std::vector<std::string> AvailableLocaleCodes(const std::string& external_root) 
   }
   std::sort(codes.begin(), codes.end());
   codes.erase(std::unique(codes.begin(), codes.end()), codes.end());
-  return codes;
+  return SortByDisplayName(codes, external_root);
 }
 
 bool ReadEmbeddedAsset(unsigned int id, std::vector<unsigned char>* out) {

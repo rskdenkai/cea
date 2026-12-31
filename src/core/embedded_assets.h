@@ -26,7 +26,8 @@ bool ReadEmbeddedText(unsigned int id, std::string* out);
 std::string EmbeddedVersion();
 
 std::vector<std::string> EmbeddedLocaleCodes();
-// Embedded codes plus loose *.json files in external_root.
+// Embedded codes plus loose *.json files in external_root, ordered by the
+// localized "language" metadata of each locale.
 std::vector<std::string> AvailableLocaleCodes(const std::string& external_root);
 
 std::string LocaleDisplayName(const std::string& code);
