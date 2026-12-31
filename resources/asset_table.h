@@ -23,6 +23,8 @@
   X(CEA_RES_RGBA_AVATAR_CVOLTON, "avatar_cvolton.rgba") \
   X(CEA_RES_AVATAR_GUILLAUME, "guillaume.png") \
   X(CEA_RES_RGBA_AVATAR_GUILLAUME, "avatar_guillaume.rgba") \
+  X(CEA_RES_AVATAR_LINAWARP, "linawarp.png") \
+  X(CEA_RES_RGBA_AVATAR_LINAWARP, "avatar_linawarp.rgba") \
   X(CEA_RES_AVATAR_NAUGHTER, "naughter.png") \
   X(CEA_RES_RGBA_AVATAR_NAUGHTER, "avatar_naughter.rgba") \
   X(CEA_RES_AVATAR_NLLUIGI, "nlluigi.png") \
