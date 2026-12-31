@@ -30,9 +30,11 @@
 請至 Releases 下載。
 
 > Windows 11，以及 Windows 2000 ~ Windows 10 (1809 以前)：
+> 
 > 直接下載 `CEA_x.xx.zip` 即可。
 
 > Windows 10 (1809+)：
+> 
 > 建議使用 `CEA_x.xx_runtime.zip`，或手動安裝 `Windows App Runtime 2.x（MSIX 套件 ≥ 2.7.2.0）`。
 
 執行 `CEA.exe`，三線共用 `config.ini`。
