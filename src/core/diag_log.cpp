@@ -181,9 +181,11 @@ void RelaxChildJobForElevation() {
     ::FreeLibrary(kernel);
     return;
   }
-  // Clearing KILL_ON_JOB_CLOSE lets the elevated replacement survive when the
-  // launcher closes its last job handle; the replacement inherits the job when
-  // AppInfo attributes the elevated process to its requesting parent.
+  /*
+   Clearing KILL_ON_JOB_CLOSE lets the elevated replacement survive when the
+   launcher closes its last job handle; the replacement inherits the job when
+   AppInfo attributes the elevated process to its requesting parent.
+  */
   JobExtendedLimit limits;
   ZeroMemory(&limits, sizeof(limits));
   const BOOL ok = set_info(job, 9 /* JobObjectExtendedLimitInformation */,

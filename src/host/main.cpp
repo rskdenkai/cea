@@ -1,5 +1,7 @@
-// narrowhost.exe is an internal, GUI-less dialog host; it exits unless CEA launched it with --cea-narrow-host=1.
-// The title-bar icon is applied separately from the in-window icon (TaskDialog uses pszMainIcon for both).
+/*
+ narrowhost.exe is an internal, GUI-less dialog host; it exits unless CEA launched it with --cea-narrow-host=1.
+ The title-bar icon is applied separately from the in-window icon (TaskDialog uses pszMainIcon for both).
+*/
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

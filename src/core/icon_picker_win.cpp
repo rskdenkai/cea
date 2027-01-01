@@ -99,7 +99,8 @@ bool BuildGroupIco(HMODULE module, LPCWSTR group_name,
   unsigned long offset = 6 + static_cast<unsigned long>(count) * 16;
   for (unsigned int i = 0; i < count; ++i) {
     const unsigned char* entry = group + 6 + i * 14;
-    for (unsigned int b = 0; b < 12; ++b) ico->push_back(entry[b]);
+    // ICONDIRENTRY is 16 bytes: 8 bytes of metrics, dwBytesInRes, dwImageOffset.
+    for (unsigned int b = 0; b < 8; ++b) ico->push_back(entry[b]);
     AppendU32(ico, sizes[i]);
     AppendU32(ico, offset);
     offset += sizes[i];

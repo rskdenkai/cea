@@ -31,6 +31,9 @@ class MainWindowSink {
                                  std::string* error) = 0;
 };
 
+// Experimental ReliveEX line gets its own window class before MainWindow is created.
+void SetReliveExMainWindow();
+
 // Shared Win32 main window for the Win32 and Relive lines; only Win2000-level APIs, no dark mode or TaskDialog/Toast here.
 class MainWindow {
  public:

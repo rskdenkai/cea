@@ -13,8 +13,10 @@
 namespace cea {
 namespace {
 
-// EnumFontFamiliesExW with a face name filters to that family; the callback
-// fires once per style. Must be CALLBACK (stdcall) on the x86 toolchain.
+/*
+ EnumFontFamiliesExW with a face name filters to that family; the callback
+ fires once per style. Must be CALLBACK (stdcall) on the x86 toolchain.
+*/
 int CALLBACK FontFaceProbe(const LOGFONTW*, const TEXTMETRICW*, DWORD,
                            LPARAM data) {
   *reinterpret_cast<bool*>(data) = true;
@@ -142,8 +144,10 @@ bool IsRtlLanguage(const std::string& code) {
   const std::wstring name = Utf8ToWide(code);
   const GetLocaleInfoExFn fn = NlsLocaleInfoEx();
   if (fn) {
-    // Auto follows the user's default UI language, not the thread locale.
-    // LOCALE_NAME_USER_DEFAULT is L"!"; the macro needs _WIN32_WINNT >= 0x600.
+    /*
+     Auto follows the user's default UI language, not the thread locale.
+     LOCALE_NAME_USER_DEFAULT is L"!"; the macro needs _WIN32_WINNT >= 0x600.
+    */
     const wchar_t* locale = system ? L"!" : name.c_str();
     if (NlsRtl(fn, locale)) return true;
     if (!system && fn(locale, 0x0000005C /* LOCALE_SNAME */, 0, 0) != 0)

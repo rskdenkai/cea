@@ -18,9 +18,11 @@ struct DesktopIconCaptureResult {
       : used_overlay_backdrop(false), minimized_count(0) {}
 };
 
-// Transparent desktop icon capture: minimize top-level windows, mount a white/black backdrop (or fall back to a solid wallpaper),
-// then recover alpha by difference matting and split the taskbar into separate RGBA PNGs.
-// Only Win2000-level APIs are imported statically; dwmapi.dll (Vista+) is loaded dynamically.
+/*
+ Transparent desktop icon capture: minimize top-level windows, mount a white/black backdrop (or fall back to a solid wallpaper),
+ then recover alpha by difference matting and split the taskbar into separate RGBA PNGs.
+ Only Win2000-level APIs are imported statically; dwmapi.dll (Vista+) is loaded dynamically.
+*/
 Status CaptureDesktopIconsTransparent(const std::string& output_dir,
                                       const std::string& base_name,
                                       bool all_screens,

@@ -1,4 +1,5 @@
 #include "overlay_select_win.h"
+#include "window_capture_win.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -30,9 +31,10 @@ BOOL CALLBACK FindWindowUnderCursor(HWND hwnd, LPARAM data) {
   OverlayState* state = reinterpret_cast<OverlayState*>(data);
   if (hwnd == state->overlay) return TRUE;
   if (!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) return TRUE;
+  const bool balloon = cea::IsTransientWindow(reinterpret_cast<void*>(hwnd));
   const LONG ex_style = ::GetWindowLongW(hwnd, GWL_EXSTYLE);
-  if (ex_style & WS_EX_TOOLWINDOW) return TRUE;
-  if (::GetWindow(hwnd, GW_OWNER) != 0) return TRUE;
+  if (!balloon && (ex_style & WS_EX_TOOLWINDOW)) return TRUE;
+  if (!balloon && ::GetWindow(hwnd, GW_OWNER) != 0) return TRUE;
 
   POINT cursor = {0, 0};
   ::GetCursorPos(&cursor);
@@ -88,6 +90,13 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam,
     }
     case WM_MOUSEMOVE: {
       if (!state) return 0;
+      // WS_EX_NOACTIVATE keeps the overlay from stealing focus; Esc is polled.
+      if (::GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
+        state->cancelled = true;
+        state->selected = 0;
+        ::PostMessageW(hwnd, kOverlayDone, 0, 0);
+        return 0;
+      }
       const HWND before = state->hovered;
       state->hovered = 0;
       ::EnumWindows(&FindWindowUnderCursor, reinterpret_cast<LPARAM>(state));
@@ -147,7 +156,8 @@ void* SelectWindowWithOverlay(void* app_window_to_hide,
   const ATOM registered = ::RegisterClassExW(&wc);
 
   HWND overlay = ::CreateWindowExW(
-      WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName,
+      WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+      wc.lpszClassName,
       L"", WS_POPUP | WS_VISIBLE, origin_x, origin_y, width, height,
       0, 0, wc.hInstance, 0);
   if (!overlay) {
@@ -157,8 +167,7 @@ void* SelectWindowWithOverlay(void* app_window_to_hide,
     return 0;
   }
   ::SetLayeredWindowAttributes(overlay, 0, kOverlayAlpha, LWA_ALPHA);
-  ::SetForegroundWindow(overlay);
-  ::SetFocus(overlay);
+  // Do not activate the overlay: activating a shell toast dismisses it.
   ::SetCapture(overlay);
 
   OverlayState state;
@@ -184,7 +193,9 @@ void* SelectWindowWithOverlay(void* app_window_to_hide,
   if (registered) ::UnregisterClassW(wc.lpszClassName, wc.hInstance);
   if (app_window) {
     ::ShowWindow(app_window, SW_SHOW);
-    ::SetForegroundWindow(app_window);
+    // Restoring focus would close a toast/balloon the user just picked.
+    if (!cea::IsTransientWindow(reinterpret_cast<void*>(state.selected)))
+      ::SetForegroundWindow(app_window);
   }
   if (diagnostic && state.cancelled) *diagnostic = "overlay selection cancelled";
   return reinterpret_cast<void*>(state.selected);

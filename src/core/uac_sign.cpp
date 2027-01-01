@@ -21,14 +21,23 @@
 #include <vector>
 
 namespace cea {
+
+void CleanupUacCertificates();
+
 namespace {
+
+/* A blocked prompt owns the signing certificate until consent.exe closes.
+   The deferred cleanup thread must not pull it out from under AppInfo. */
+volatile long g_uac_prompt_active = 0;
 
 const wchar_t kProvider[] = L"Microsoft Enhanced RSA and AES Cryptographic Provider";
 const DWORD kRtVersion = 16;
 const DWORD kRtManifest = 24;
-// Vista/7/10/11 read the embedded manifest and show the consent UI with the
-// custom FileDescription, icon and Authenticode publisher. Keep the original
-// resource size: some loaders resolve the SxS context from that size.
+/*
+ Vista/7/10/11 read the embedded manifest and show the consent UI with the
+ custom FileDescription, icon and Authenticode publisher. Keep the original
+ resource size: some loaders resolve the SxS context from that size.
+*/
 const char* const kRequireAdminManifest =
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n"
     "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\r\n"
@@ -344,9 +353,11 @@ bool ReplaceResourcePayload(std::vector<unsigned char>& b, DWORD rsrc_ptr,
   return ReplaceNamedResourcePayload(b, rsrc_ptr, rsrc_va, type_id, 1, data);
 }
 
-// Win7/8 resolve the activation context from the original resource size; changing
-// that size makes the loader ignore the manifest. Keep the size and pad with XML
-// whitespace so every Vista+ loader reads the same bytes as the original.
+/*
+ Win7/8 resolve the activation context from the original resource size; changing
+ that size makes the loader ignore the manifest. Keep the size and pad with XML
+ whitespace so every Vista+ loader reads the same bytes as the original.
+*/
 bool ReplaceManifestPayload(std::vector<unsigned char>& b, DWORD rsrc_ptr,
                              DWORD rsrc_va,
                              const std::vector<unsigned char>& data) {
@@ -469,9 +480,11 @@ bool PatchResources(const std::wstring& path, const std::wstring& description,
   return ok;
 }
 
-// Win8/8.1 SxS activation contexts and the Program Compatibility Assistant
-// handle a patched requireAdministrator manifest differently from every other
-// Vista+ release. Those two versions use ShellExecuteEx("runas") instead.
+/*
+ Win8/8.1 SxS activation contexts and the Program Compatibility Assistant
+ handle a patched requireAdministrator manifest differently from every other
+ Vista+ release. Those two versions use ShellExecuteEx("runas") instead.
+*/
 bool IsWin8Family() {
   OSVERSIONINFOW info;
   ZeroMemory(&info, sizeof(info));
@@ -488,9 +501,133 @@ bool IsWin8Family() {
          (info.dwMinorVersion == 2 || info.dwMinorVersion == 3);
 }
 
+/*
+ Older builds briefly enabled "User Account Control: Only elevate executables
+ that are signed and validated" (ValidateAdminCodeSignatures) to obtain the
+ red consent dialog. That path is unusable: a self-signed/distrusted sample
+ fails the PKI chain check in AppInfo before consent.exe is started, and
+ ShellExecuteEx only shows "A referral was returned from the server".
+ The red dialog is produced by TRUST_E_EXPLICIT_DISTRUST instead, i.e. by the
+ Disallowed certificate stores. These helpers now exist solely to restore a
+ policy change left behind by a crash of such an older build; no value other
+ than our private backup is ever touched, and the notification slider
+ (ConsentPromptBehaviorAdmin / EnableLUA) is never modified.
+*/
+const wchar_t kSystemPolicyKey[] =
+    L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+const wchar_t kValidateSignatures[] = L"ValidateAdminCodeSignatures";
+const wchar_t kValidateSignaturesBackup[] =
+    L"CEA_UAC_SavedValidateAdminCodeSignatures";
+const DWORD kPolicyValueAbsent = 0xFFFFFFFF;
+
+bool ReadSystemPolicyValue(const wchar_t* name, DWORD* value) {
+  HKEY key = 0;
+  if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSystemPolicyKey, 0,
+                      KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return false;
+  DWORD data = 0, type = 0, size = sizeof(data);
+  const LONG status = ::RegQueryValueExW(
+      key, name, 0, &type, reinterpret_cast<LPBYTE>(&data), &size);
+  ::RegCloseKey(key);
+  if (status != ERROR_SUCCESS || type != REG_DWORD ||
+      size != sizeof(data)) return false;
+  *value = data;
+  return true;
+}
+
+bool WriteSystemPolicyValue(const wchar_t* name, DWORD value) {
+  HKEY key = 0;
+  if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSystemPolicyKey, 0,
+                      KEY_SET_VALUE, &key) != ERROR_SUCCESS) return false;
+  const LONG status = ::RegSetValueExW(key, name, 0, REG_DWORD,
+      reinterpret_cast<const BYTE*>(&value), sizeof(value));
+  ::RegCloseKey(key);
+  return status == ERROR_SUCCESS;
+}
+
+bool DeleteSystemPolicyValue(const wchar_t* name) {
+  HKEY key = 0;
+  if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSystemPolicyKey, 0,
+                      KEY_SET_VALUE, &key) != ERROR_SUCCESS) return false;
+  const LONG status = ::RegDeleteValueW(key, name);
+  ::RegCloseKey(key);
+  return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
+}
+
+void RestoreUacPolicyIfPending() {
+  DWORD saved = 0;
+  if (!ReadSystemPolicyValue(kValidateSignaturesBackup, &saved)) return;
+  if (saved == kPolicyValueAbsent) {
+    if (!DeleteSystemPolicyValue(kValidateSignatures)) return;
+  } else if (!WriteSystemPolicyValue(kValidateSignatures, saved)) {
+    return;
+  }
+  DeleteSystemPolicyValue(kValidateSignaturesBackup);
+  DiagLogf("UAC", "policy: restored saved=%lu",
+           static_cast<unsigned long>(saved));
+}
+
+struct CeaProcessEntryW {
+  DWORD dwSize, cntUsage, th32ProcessID;
+  ULONG_PTR th32DefaultHeapID;
+  DWORD th32ModuleID, cntThreads, th32ParentProcessID, pcPriClassBase, dwFlags;
+  wchar_t szExeFile[260];
+};
+
+bool ConsentProcessVisible() {
+  DynamicLibrary kernel;
+  if (!kernel.Open("kernel32.dll")) return false;
+  typedef HANDLE(WINAPI* FnSnapshot)(DWORD, DWORD);
+  typedef BOOL(WINAPI* FnFirst)(HANDLE, CeaProcessEntryW*);
+  typedef BOOL(WINAPI* FnNext)(HANDLE, CeaProcessEntryW*);
+  FnSnapshot snapshot = kernel.ProcAs<FnSnapshot>("CreateToolhelp32Snapshot");
+  FnFirst first = kernel.ProcAs<FnFirst>("Process32FirstW");
+  FnNext next = kernel.ProcAs<FnNext>("Process32NextW");
+  if (!snapshot || !first || !next) return false;
+  HANDLE handle = snapshot(0x2, 0);
+  if (handle == INVALID_HANDLE_VALUE) return false;
+  CeaProcessEntryW entry;
+  ZeroMemory(&entry, sizeof(entry));
+  entry.dwSize = sizeof(entry);
+  bool found = false;
+  if (first(handle, &entry)) {
+    do {
+      if (::_wcsicmp(entry.szExeFile, L"consent.exe") == 0) {
+        found = true;
+        break;
+      }
+    } while (next(handle, &entry));
+  }
+  ::CloseHandle(handle);
+  return found;
+}
+
+/*
+ The blocked dialog's "program location" and "show more details" links resolve
+ the sample path again, so the file and its certificate must survive as long as
+ consent.exe is on screen. Only the launch thread deletes this sample.
+*/
+void WaitForConsentDismissed() {
+  for (int i = 0; i < 600; ++i) {
+    if (!ConsentProcessVisible()) return;
+    ::Sleep(500);
+  }
+}
+
+/* AppInfo reads the Disallowed stores while consent.exe paints the red
+   dialog. Cleaning the certificate before it appears turns the refusal into
+   a yellow consent prompt, so the blocked path waits for consent.exe first. */
+bool WaitForConsentVisible() {
+  for (int i = 0; i < 300; ++i) {
+    if (ConsentProcessVisible()) return true;
+    ::Sleep(50);
+  }
+  return false;
+}
+
 struct UacSampleLaunch {
   std::wstring path;
   bool use_verb;
+  bool blocked_prompt;
 };
 
 typedef BOOL(WINAPI* FnOpenProcessToken)(HANDLE, DWORD, HANDLE*);
@@ -536,7 +673,7 @@ HANDLE MediumIntegrityToken() {
 }
 
 bool StartWithMediumToken(HANDLE token, const std::wstring& file,
-                          const std::wstring& args) {
+                          const std::wstring& args, HANDLE* process) {
   DynamicLibrary advapi;
   FnCreateProcessWithTokenW create =
       advapi.Open("advapi32.dll")
@@ -554,7 +691,8 @@ bool StartWithMediumToken(HANDLE token, const std::wstring& file,
   const BOOL ok = create(token, 0, 0, &writable[0], 0, 0, 0, &si, &pi);
   if (ok) {
     ::CloseHandle(pi.hThread);
-    ::CloseHandle(pi.hProcess);
+    if (process) *process = pi.hProcess;
+    else ::CloseHandle(pi.hProcess);
   }
   if (!ok)
     DiagLogf("CONSENT", "CreateProcessWithTokenW failed err=%lu cmd=%s",
@@ -563,7 +701,7 @@ bool StartWithMediumToken(HANDLE token, const std::wstring& file,
   return ok != FALSE;
 }
 
-bool LaunchUnelevatedSample(const std::wstring& path) {
+bool LaunchUnelevatedSample(const std::wstring& path, HANDLE* helper) {
   const std::wstring launcher = FindTemplate();
   DiagLogf("CONSENT", "helper launcher=%s target=%s",
            WideToUtf8(launcher).c_str(), WideToUtf8(path).c_str());
@@ -574,7 +712,7 @@ bool LaunchUnelevatedSample(const std::wstring& path) {
     return false;
   }
   const std::wstring args = L"--cea-uac-consent=\"" + path + L"\"";
-  const bool ok = StartWithMediumToken(token, launcher, args);
+  const bool ok = StartWithMediumToken(token, launcher, args, helper);
   const DWORD error = ::GetLastError();
   ::CloseHandle(token);
   DiagLogf("CONSENT", "CreateProcessWithTokenW ok=%d err=%lu", ok ? 1 : 0,
@@ -585,14 +723,20 @@ bool LaunchUnelevatedSample(const std::wstring& path) {
 DWORD WINAPI UacSampleLaunchThread(void* raw) {
   const HRESULT com = ::CoInitializeEx(0, 0x2 /* COINIT_APARTMENTTHREADED */);
   UacSampleLaunch* launch = static_cast<UacSampleLaunch*>(raw);
-  // Without an unelevated context an elevated CEA silently starts the sample
-  // and no UAC window ever appears (Vista/7/10/11 after in-app elevation).
+  /*
+   Without an unelevated context an elevated CEA silently starts the sample
+   and no UAC window ever appears (Vista/7/10/11 after in-app elevation).
+  */
   const bool elevated = IsCeaElevated();
+  /* Give the certificate store a moment to settle before requesting the
+     elevation that consent.exe has to inspect. */
+  if (launch->blocked_prompt) ::Sleep(1500);
   DiagLogf("UAC", "launch thread elevated=%d use_verb=%d target=%s",
            elevated ? 1 : 0, launch->use_verb ? 1 : 0,
            WideToUtf8(launch->path).c_str());
   bool started = false;
-  if (elevated) started = LaunchUnelevatedSample(launch->path);
+  HANDLE helper = 0;
+  if (elevated) started = LaunchUnelevatedSample(launch->path, &helper);
   if (!started) {
     SHELLEXECUTEINFOW info;
     ZeroMemory(&info, sizeof(info));
@@ -609,6 +753,38 @@ DWORD WINAPI UacSampleLaunchThread(void* raw) {
              static_cast<unsigned long>(::GetLastError()));
   }
   (void)started;
+  if (launch->blocked_prompt) {
+    const bool seen = WaitForConsentVisible();
+    DiagLogf("UAC", "blocked: consent seen=%d", seen ? 1 : 0);
+    WaitForConsentDismissed();
+    CleanupUacCertificates();
+  } else {
+    WaitForConsentDismissed();
+  }
+  /* The medium-integrity helper resolves the sample path inside its own
+     ShellExecuteEx("runas"). Deleting the file before that call returns makes
+     the shell show "Windows cannot find ..." instead of the consent prompt. */
+  if (helper) {
+    ::WaitForSingleObject(helper, 60000);
+    ::CloseHandle(helper);
+  }
+  WaitForConsentDismissed();
+  /*
+   Samples are built in a dedicated temp folder; a running sample (or the
+   shell's elevation cache) still holds the file open, so retry the delete
+   until it is released instead of leaving asas.exe / asas_2.exe behind.
+   Startup and shutdown cleanup catch anything that outlives this thread.
+  */
+  for (int i = 0; i < 80; ++i) {
+    if (ConsentProcessVisible()) { ::Sleep(500); continue; }
+    if (::DeleteFileW(launch->path.c_str())) {
+      DiagLogf("UAC", "sample removed %s",
+               WideToUtf8(launch->path).c_str());
+      break;
+    }
+    ::Sleep(500);
+  }
+  ::InterlockedExchange(&g_uac_prompt_active, 0);
   delete launch;
   if (com == 0 || com == 1) ::CoUninitialize();
   return 0;
@@ -642,8 +818,9 @@ bool MakeCert(CertContext* out, const std::wstring& publisher,
   if (!str_to_name || !create || !encode || !set_prop || !acquire) {
     *error = L"certificate API unavailable"; return false;
   }
-  const std::wstring subject =
-      L"CN=" + publisher + L", O=" + kCertMarker;
+  const std::wstring subject = publisher.empty()
+      ? L"O=" + std::wstring(kCertMarker)
+      : L"CN=" + publisher + L", O=" + std::wstring(kCertMarker);
   BYTE name_buffer[512] = {0};
   DWORD name_size = sizeof(name_buffer);
   if (!str_to_name(X509_ASN_ENCODING, subject.c_str(), CERT_X500_NAME_STR, 0,
@@ -797,6 +974,42 @@ bool TrustCert(CertContext* ctx, std::wstring* error) {
   return true;
 }
 
+/*
+ A blocked prompt needs an explicitly distrusted signing certificate.
+ The scope decides what consent.exe prints next to "Publisher":
+   * current user's Disallowed store is the "Untrusted Publishers" list shown
+     by Internet Options, which yields the red dialog with "Not trusted";
+   * local machine's Disallowed store blocks the elevation as well, but the
+     publisher stays "Unknown".
+ Both scopes are cleaned by CleanupUacCertificates().
+*/
+bool DistrustCert(CertContext* ctx, DWORD location, std::wstring* error) {
+  DynamicLibrary& c = ctx->crypt32;
+  FnCertOpenStore open = c.ProcAs<FnCertOpenStore>("CertOpenStore");
+  FnCertAddCertificateContextToStore add =
+      c.ProcAs<FnCertAddCertificateContextToStore>(
+          "CertAddCertificateContextToStore");
+  if (!open || !add) {
+    *error = L"certificate store API unavailable";
+    return false;
+  }
+  HCERTSTORE store = open(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                          location, L"Disallowed");
+  if (!store) {
+    *error = L"untrusted publisher store unavailable";
+    return false;
+  }
+  const BOOL added = add(store, ctx->cert,
+                         CERT_STORE_ADD_REPLACE_EXISTING, 0);
+  FnCertCloseStore close = c.ProcAs<FnCertCloseStore>("CertCloseStore");
+  if (close) close(store, 0);
+  if (!added) {
+    *error = L"publisher could not be marked untrusted";
+    return false;
+  }
+  return true;
+}
+
 bool WriteCertFile(const std::wstring& path, PCCERT_CONTEXT cert) {
   HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, 0);
@@ -919,23 +1132,27 @@ void CleanupUacCertificates() {
   if (!open || !enumerate || !remove || !duplicate || !name_to_str) return;
   const DWORD locations[] = {CERT_SYSTEM_STORE_CURRENT_USER,
                              CERT_SYSTEM_STORE_LOCAL_MACHINE};
-  const wchar_t* const names[] = {L"Root", L"My", L"Root", L"My"};
-  for (int i = 0; i < 4; ++i) {
-    HCERTSTORE store = open(CERT_STORE_PROV_SYSTEM_W, 0, 0,
-                            locations[i / 2], names[i]);
-    if (!store) continue;
-    PCCERT_CONTEXT cert = 0;
-    while ((cert = enumerate(store, cert)) != 0) {
-      wchar_t text[512] = {0};
-      name_to_str(X509_ASN_ENCODING, &cert->pCertInfo->Subject,
-                  3 /* CERT_X500_NAME_STR includes the O= marker */,
-                  text, 512);
-      if (std::wstring(text).find(kCertMarker) == std::wstring::npos) continue;
-      PCCERT_CONTEXT copy = duplicate(cert);
-      if (copy) remove(copy);
+  const wchar_t* const names[] = {L"Root", L"My", L"Disallowed"};
+  for (int loc = 0; loc < 2; ++loc) {
+    for (int n = 0; n < 3; ++n) {
+      HCERTSTORE store = open(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                              locations[loc], names[n]);
+      if (!store) continue;
+      PCCERT_CONTEXT cert = 0;
+      while ((cert = enumerate(store, cert)) != 0) {
+        wchar_t text[512] = {0};
+        name_to_str(X509_ASN_ENCODING, &cert->pCertInfo->Subject,
+                    3 /* CERT_X500_NAME_STR includes the O= marker */,
+                    text, 512);
+        if (std::wstring(text).find(kCertMarker) == std::wstring::npos)
+          continue;
+        PCCERT_CONTEXT copy = duplicate(cert);
+        if (copy) remove(copy);
+      }
+      FnCertCloseStore close =
+          crypt32.ProcAs<FnCertCloseStore>("CertCloseStore");
+      if (close) close(store, 0);
     }
-    FnCertCloseStore close = crypt32.ProcAs<FnCertCloseStore>("CertCloseStore");
-    if (close) close(store, 0);
   }
   DynamicLibrary advapi;
   if (advapi.Open("advapi32.dll")) {
@@ -986,9 +1203,11 @@ bool RestartSelfElevated(void* owner_hwnd, const wchar_t* line,
            static_cast<unsigned long>(::GetCurrentProcessId()),
            line ? line : L"(none)", page ? page : L"(none)", path);
   if (length == 0 || length >= MAX_PATH) return false;
-  // The launcher's job uses KILL_ON_JOB_CLOSE; AppInfo may attribute the
-  // elevated replacement to this job-bound process, so clear the limit
-  // before starting it or the replacement dies when the launcher exits.
+  /*
+   The launcher's job uses KILL_ON_JOB_CLOSE; AppInfo may attribute the
+   elevated replacement to this job-bound process, so clear the limit
+   before starting it or the replacement dies when the launcher exits.
+  */
   RelaxChildJobForElevation();
   wchar_t pid_text[32] = {0};
   ::wsprintfW(pid_text, L"%lu",
@@ -1056,8 +1275,12 @@ volatile long g_cleanup_pending = 0;
 
 DWORD WINAPI UacCertCleanupThread(void*) {
   ::Sleep(15000);
-  CertLock lock;
-  CleanupUacCertificates();
+  if (::InterlockedCompareExchange(&g_uac_prompt_active, 0, 0) == 0) {
+    CertLock lock;
+    CleanupUacCertificates();
+  } else {
+    DiagLogf("CERT", "deferred cleanup skipped: blocked prompt active");
+  }
   ::InterlockedExchange(&g_cleanup_pending, 0);
   return 0;
 }
@@ -1088,6 +1311,8 @@ DWORD WINAPI UacCertPrepareThread(void*) {
 }
 
 void PrepareUacCertificate() {
+  // Recover a policy change left behind by a crash during a blocked prompt.
+  RestoreUacPolicyIfPending();
   if (!IsUacSupported() || !IsCeaElevated()) return;
   HANDLE thread = ::CreateThread(0, 0, UacCertPrepareThread, 0, 0, 0);
   if (thread) ::CloseHandle(thread);
@@ -1104,9 +1329,21 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
     result->error = "UAC requires Windows Vista or later";
     return false;
   }
+  /* Repair a ValidateAdminCodeSignatures change left by a crashed older
+     build; otherwise every elevation would fail with a referral error. */
+  RestoreUacPolicyIfPending();
+  DWORD signing_policy = 0;
+  if (ReadSystemPolicyValue(kValidateSignatures, &signing_policy) &&
+      signing_policy == 1) {
+    DiagLogf("UAC", "generate: machine policy requires validated signatures");
+  }
   const bool win8_family = IsWin8Family();
-  DiagLogf("UAC", "generate: sign=%d launch=%d elevated=%d win8=%d name=%s publisher=%s icon=%s file=%s",
-           options.sign ? 1 : 0, options.launch ? 1 : 0,
+  const bool blocked = options.blocked_prompt;
+  /* The red refusal comes from TRUST_E_EXPLICIT_DISTRUST, so a blocked sample
+     always needs a certificate that can be put on the Disallowed list. */
+  const bool sign = options.sign || blocked;
+  DiagLogf("UAC", "generate: sign=%d blocked=%d launch=%d elevated=%d win8=%d name=%s publisher=%s icon=%s file=%s",
+           sign ? 1 : 0, blocked ? 1 : 0, options.launch ? 1 : 0,
            IsCeaElevated() ? 1 : 0, win8_family ? 1 : 0,
            options.display_name.c_str(), options.publisher.c_str(),
            options.icon_path.c_str(), options.file_name.c_str());
@@ -1118,7 +1355,8 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
   if (dir.empty()) { result->error = "temp folder unavailable"; return false; }
   ::SHCreateDirectoryExW(0, dir.c_str(), 0);
   const std::wstring dest = NextOutputPath(
-      dir, options.sign ? std::wstring() : Utf8ToWide(options.file_name));
+      dir, (blocked || !sign) ? Utf8ToWide(options.file_name)
+                              : std::wstring());
   if (dest.empty()) { result->error = "no free output name"; return false; }
   const std::wstring templ = FindTemplate();
   DiagLogf("UAC", "generate: dir=%s dest=%s template=%s",
@@ -1144,10 +1382,15 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
     return false;
   }
   DiagLogf("UAC", "generate: resources patched");
-  if (options.sign) {
+  if (sign) {
+    /* An untrusted signature must not inherit a certificate CEA trusted for
+       the signed-prompt variant earlier in this session. */
+    if (blocked) CleanupUacCertificates();
     DiagLogf("UAC", "generate: MakeCert begin");
     CertLock lock;
     CertContext ctx;
+    /* A certificate with a CN lets consent.exe print "Publisher: Untrusted"
+       once the same certificate is entered in the Disallowed stores below. */
     if (!MakeCert(&ctx, publisher, &err)) {
       DiagLogf("UAC", "generate: MakeCert failed %s",
                WideToUtf8(err).c_str());
@@ -1165,19 +1408,51 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
       result->error = WideToUtf8(err);
       return false;
     }
-    DiagLogf("UAC", "generate: signed, trusting certificate");
-    result->trusted = TrustCert(&ctx, &err);
-    DiagLogf("UAC", "generate: trusted=%d err=%s", result->trusted ? 1 : 0,
-             WideToUtf8(err).c_str());
+    if (blocked) {
+      /* The red "blocked program" dialog comes from TRUST_E_EXPLICIT_DISTRUST,
+         so the certificate goes into Disallowed. Enabling the
+         ValidateAdminCodeSignatures policy instead makes AppInfo reject the
+         self-signed sample before consent.exe starts and the shell shows
+         "A referral was returned from the server".
+         AppInfo runs as LocalSystem on 10/11 while 8.x also consults the
+         interactive user's store, so both scopes are always written; this
+         also avoids the "Unknown" / "Untrusted" flip the old check box had. */
+      const DWORD scopes[] = {CERT_SYSTEM_STORE_LOCAL_MACHINE,
+                              CERT_SYSTEM_STORE_CURRENT_USER};
+      bool distrusted = false;
+      for (int i = 0; i < 2; ++i)
+        if (DistrustCert(&ctx, scopes[i], &err)) distrusted = true;
+      DiagLogf("UAC", "generate: distrusted=%d scopes=2 err=%s",
+               distrusted ? 1 : 0, WideToUtf8(err).c_str());
+      if (!distrusted) {
+        FreeCert(&ctx);
+        ::DeleteFileW(cer.c_str());
+        ::DeleteFileW(dest.c_str());
+        result->error = WideToUtf8(err);
+        return false;
+      }
+      ::InterlockedExchange(&g_uac_prompt_active, 1);
+    } else {
+      DiagLogf("UAC", "generate: signed, trusting certificate");
+      result->trusted = TrustCert(&ctx, &err);
+      DiagLogf("UAC", "generate: trusted=%d err=%s", result->trusted ? 1 : 0,
+               WideToUtf8(err).c_str());
+      ScheduleUacCertificateCleanup();
+    }
     FreeCert(&ctx);
-    ScheduleUacCertificateCleanup();
+    ::DeleteFileW(cer.c_str());
   }
   result->exe_path = WideToUtf8(dest);
   DiagLogf("UAC", "generate: done %s", result->exe_path.c_str());
-  if (!options.launch) return true;
+  if (!options.launch) {
+    RestoreUacPolicyIfPending();
+    ::InterlockedExchange(&g_uac_prompt_active, 0);
+    return true;
+  }
   auto* launch = new UacSampleLaunch;
   launch->path = dest;
   launch->use_verb = win8_family;
+  launch->blocked_prompt = blocked;
   HANDLE thread = ::CreateThread(0, 0, UacSampleLaunchThread, launch, 0, 0);
   if (thread) {
     ::CloseHandle(thread);
@@ -1187,14 +1462,35 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
   return true;
 }
 
+bool FileOlderThan(const FILETIME& stamp, unsigned long long seconds) {
+  ULARGE_INTEGER written;
+  written.LowPart = stamp.dwLowDateTime;
+  written.HighPart = stamp.dwHighDateTime;
+  FILETIME now;
+  ::GetSystemTimeAsFileTime(&now);
+  ULARGE_INTEGER current;
+  current.LowPart = now.dwLowDateTime;
+  current.HighPart = now.dwHighDateTime;
+  const unsigned long long ticks = seconds * 10000000ULL;
+  return current.QuadPart > written.QuadPart + ticks;
+}
+
 void CleanupUacSamples() {
   const std::wstring dir = UacTempDir();
   if (dir.empty()) return;
+  /* A live consent.exe still points at its sample through "program location"
+     and "show more details". Never delete anything while it is on screen. */
+  if (ConsentProcessVisible()) return;
+  /* CEA_UAC is a folder owned exclusively by this feature, so every file in
+     it is a temporary product: custom names (asas.exe, asas_2.exe), the
+     generated certificate and the default CEA_UAC_n.exe names alike. Fresh
+     files belong to another running CEA instance and are left alone. */
   WIN32_FIND_DATAW found;
-  HANDLE handle = ::FindFirstFileW(Join(dir, L"CEA_UAC_*").c_str(), &found);
+  HANDLE handle = ::FindFirstFileW(Join(dir, L"*").c_str(), &found);
   if (handle != INVALID_HANDLE_VALUE) {
     do {
       if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+      if (!FileOlderThan(found.ftLastWriteTime, 600)) continue;
       const std::wstring path = Join(dir, found.cFileName);
       if (!::DeleteFileW(path.c_str()))
         ::MoveFileExW(path.c_str(), 0, 0x4 /* MOVEFILE_DELAY_UNTIL_REBOOT */);

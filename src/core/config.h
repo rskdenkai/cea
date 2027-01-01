@@ -43,8 +43,15 @@ struct AppConfig {
   std::string capture_target;
   std::string capture_method;
   bool desktop_taskbar_separate;
-  // XP only: hijack the wallpaper with pure white/black PNGs so the shell keeps
-  // drawing drop shadows behind desktop icon labels.
+  bool keep_cea_visible;
+  bool toast_more_options;
+  int window_scale;
+  int window_height;
+  int nav_width_percent;
+  /*
+   XP only: hijack the wallpaper with pure white/black PNGs so the shell keeps
+   drawing drop shadows behind desktop icon labels.
+  */
   bool desktop_text_shadow;
   bool force_rtl;
   bool force_ltr;
@@ -69,6 +76,7 @@ struct AppConfig {
   int special_stop_option_count;
   std::string special_stop_options;
   std::string special_stop_detail;
+  bool special_show_details;
   std::string dialog_title;
   std::string dialog_instruction;
   std::string dialog_content;
@@ -101,6 +109,7 @@ struct AppConfig {
   int uac_icon_index;
   std::string uac_file_name;
   bool uac_signed;
+  bool uac_blocked_prompt;
   WindowShotOptions window_shot;
   DialogCustomization dialog_custom;
 

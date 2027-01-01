@@ -318,8 +318,13 @@ HRESULT CALLBACK StoppedCallback(HWND hwnd, UINT msg, WPARAM, LPARAM,
   return 0;
 }
 
+/*
+ "Not responding" is the same TaskDialog as "Stopped working" with no
+ in-window icon and the classic WerFault icon in the title bar.
+*/
 Status ShowStoppedDialog(const AppConfig& config, const LocaleTable& table,
-                         HWND parent, std::string* diagnostic) {
+                         HWND parent, bool no_response,
+                         std::string* diagnostic) {
   typedef HRESULT(WINAPI* FnTaskDialogIndirect)(
       const PackedTaskDialogConfig*, int*, int*, BOOL*);
   DynamicLibrary comctl;
@@ -340,11 +345,15 @@ Status ShowStoppedDialog(const AppConfig& config, const LocaleTable& table,
   const std::wstring title = Utf8ToWide(program);
   const std::wstring instruction = Utf8ToWide(
       config.dialog_instruction.empty()
-          ? table.Format(keys::kSpecialStopInstruction, program)
+          ? (no_response
+                 ? table.Format(keys::kSpecialNoResponseInstruction, program)
+                 : table.Format(keys::kSpecialStopInstruction, program))
           : config.dialog_instruction);
   const std::wstring content = Utf8ToWide(
-      config.dialog_content.empty() ? table.Get(keys::kSpecialStopContent)
-                                    : config.dialog_content);
+      config.dialog_content.empty()
+          ? table.Get(no_response ? keys::kSpecialNoResponseContent
+                                  : keys::kSpecialStopContent)
+          : config.dialog_content);
   const std::wstring detail = Utf8ToWide(
       config.special_stop_detail.empty() ? table.Get(keys::kDialogContent)
                                         : config.special_stop_detail);
@@ -362,7 +371,9 @@ Status ShowStoppedDialog(const AppConfig& config, const LocaleTable& table,
   buttons.reserve(5);
   for (int i = 1; i <= count; ++i) {
     const std::string label = custom[i - 1].empty()
-        ? SpecialOptionDefault(table, i) : custom[i - 1];
+        ? SpecialOptionDefault(table, i,
+                               no_response ? "not_responding" : "stopped")
+        : custom[i - 1];
     labels.push_back(Utf8ToWide(label));
     PackedTaskDialogButton button;
     button.nButtonID = 100 + i;
@@ -370,12 +381,24 @@ Status ShowStoppedDialog(const AppConfig& config, const LocaleTable& table,
     buttons.push_back(button);
   }
 
-  HICON main_icon = LoadIconResource(config.special_stop_icon,
-                                     config.special_stop_icon_index, true);
-  const std::string title_path = config.special_stop_title_icon.empty()
-      ? config.special_stop_icon : config.special_stop_title_icon;
-  const int title_index = config.special_stop_title_icon.empty()
-      ? config.special_stop_icon_index : config.special_stop_title_icon_index;
+  std::string title_path = config.special_stop_title_icon;
+  int title_index = config.special_stop_title_icon_index;
+  /* The in-window program icon is greyed out for "not responding" and must
+     not leak into the title bar. Both templates fall back to WerFault when no
+     title icon is chosen; "stopped working" first tries its program icon. */
+  if (title_path.empty() && !no_response &&
+      !config.special_stop_icon.empty()) {
+    title_path = config.special_stop_icon;
+    title_index = config.special_stop_icon_index;
+  }
+  if (title_path.empty()) {
+    title_path = DefaultSpecialTitleIcon();
+    title_index = 0;
+  }
+  HICON main_icon = no_response
+      ? 0
+      : LoadIconResource(config.special_stop_icon,
+                         config.special_stop_icon_index, true);
   HICON title_icon = LoadIconResource(title_path, title_index, false);
 
   PackedTaskDialogConfig cfg;
@@ -384,16 +407,20 @@ Status ShowStoppedDialog(const AppConfig& config, const LocaleTable& table,
   cfg.hwndParent = parent;
   cfg.dwFlags = 0x8 | 0x10 | 0x40 | (main_icon ? 0x2 : 0);
   cfg.pszWindowTitle = title.c_str();
-  cfg.main_icon = main_icon ? reinterpret_cast<const void*>(main_icon)
-                            : MAKEINTRESOURCEW(-2);
+  if (main_icon)
+    cfg.main_icon = reinterpret_cast<const void*>(main_icon);
+  else if (!no_response)
+    cfg.main_icon = MAKEINTRESOURCEW(-2);
   cfg.pszMainInstruction = instruction.c_str();
   cfg.pszContent = content.c_str();
   cfg.cButtons = static_cast<UINT>(buttons.size());
   cfg.pButtons = buttons.empty() ? 0 : &buttons[0];
   cfg.nDefaultButton = buttons.empty() ? 0 : buttons[0].nButtonID;
-  cfg.pszExpandedInformation = detail.c_str();
-  cfg.pszExpandedControlText = expanded.c_str();
-  cfg.pszCollapsedControlText = collapsed.c_str();
+  if (config.special_show_details) {
+    cfg.pszExpandedInformation = detail.c_str();
+    cfg.pszExpandedControlText = expanded.c_str();
+    cfg.pszCollapsedControlText = collapsed.c_str();
+  }
   cfg.pfCallback = title_icon ? &StoppedCallback : 0;
   cfg.lpCallbackData = reinterpret_cast<LONG_PTR>(&title_icon);
   cfg.cxWidth = 240;
@@ -414,15 +441,20 @@ Status ShowStoppedDialog(const AppConfig& config, const LocaleTable& table,
 
 std::vector<std::string> AvailableSpecialTypes(const OsVersion& version) {
   std::vector<std::string> types;
-  types.push_back("winver");
+  // ShellAboutW customization needs the Win2000 shell; Win95-ME/NT4 cannot show it.
+  if (version.major >= 5) types.push_back("winver");
   types.push_back("bsod");
-  if (caps::HasTaskDialog(version)) types.push_back("stopped");
+  if (caps::HasTaskDialog(version)) {
+    types.push_back("stopped");
+    types.push_back("not_responding");
+  }
   return types;
 }
 
 const char* SpecialTypeLabelKey(const std::string& type) {
   if (type == "bsod") return keys::kSpecialTypeBsod;
   if (type == "stopped") return keys::kSpecialTypeStopped;
+  if (type == "not_responding") return keys::kSpecialTypeNoResponse;
   return keys::kSpecialTypeWinver;
 }
 
@@ -454,10 +486,25 @@ unsigned int SpecialBsodColorRef(const std::string& id,
 
 const char* DefaultBsodText() { return kDefaultBsodText; }
 
-std::string SpecialOptionDefault(const LocaleTable& table, int index) {
-  if (index == 1) return table.Get(keys::kSpecialStopOption1);
-  if (index == 2) return table.Get(keys::kSpecialStopOption2);
-  if (index == 3) return table.Get(keys::kSpecialStopOption3);
+std::string DefaultSpecialTitleIcon() {
+  wchar_t system_dir[MAX_PATH] = {0};
+  const UINT length = ::GetSystemDirectoryW(system_dir, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) return std::string();
+  return WideToUtf8(std::wstring(system_dir, length) + L"\\WerFault.exe");
+}
+
+std::string SpecialOptionDefault(const LocaleTable& table, int index,
+                                 const std::string& type) {
+  const bool no_response = type == "not_responding";
+  if (index == 1)
+    return table.Get(no_response ? keys::kSpecialNoResponseOption1
+                                 : keys::kSpecialStopOption1);
+  if (index == 2)
+    return table.Get(no_response ? keys::kSpecialNoResponseOption2
+                                 : keys::kSpecialStopOption2);
+  if (index == 3)
+    return table.Get(no_response ? keys::kSpecialNoResponseOption3
+                                 : keys::kSpecialStopOption3);
   return table.Format(keys::kSpecialStopOption, std::to_string(index));
 }
 
@@ -475,8 +522,9 @@ Status ShowSpecialDialog(const AppConfig& config, const LocaleTable& table,
   }
   HWND parent = reinterpret_cast<HWND>(parent_hwnd);
   if (type == "bsod") return ShowBsodDialog(config, table, parent, diagnostic);
-  if (type == "stopped")
-      return ShowStoppedDialog(config, table, parent, diagnostic);
+  if (type == "stopped" || type == "not_responding")
+      return ShowStoppedDialog(config, table, parent,
+                               type == "not_responding", diagnostic);
   return ShowWinverDialog(config, table, parent, diagnostic);
 }
 

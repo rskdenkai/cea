@@ -24,7 +24,7 @@
             </DataTemplate>
             <Style x:Key="CardIconStyle" TargetType="FontIcon">
                 <Setter Property="FontSize" Value="24" />
-                <Setter Property="Foreground" Value="#3DAEE9" />
+                <Setter Property="Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
                 <Setter Property="HorizontalAlignment" Value="Left" />
                 <Setter Property="Margin" Value="0,0,0,6" />
             </Style>
@@ -170,6 +170,7 @@
                                 <ComboBox x:Name="TargetCombo" Header="Capture target" SelectionChanged="OnTargetChanged" MinWidth="200" HorizontalAlignment="Left"/>
                                 <CheckBox x:Name="TaskbarSeparateCheck" Content="Also save taskbar separately" Visibility="Collapsed" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
                                 <ComboBox x:Name="CaptureMethodCombo" Header="Capture method" MinWidth="200" HorizontalAlignment="Left"/>
+                                <CheckBox x:Name="KeepCeaCheck" Content="Keep CEA visible when capturing windows" Visibility="Collapsed" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
                                 <TextBox x:Name="IconsDelayBox" GotFocus="OnDelayBoxGotFocus" LostFocus="OnDelayBoxLostFocus" MinWidth="200" HorizontalAlignment="Left">
                                     <TextBox.Header>
                                         <TextBlock x:Name="IconsDelayHeader" FontStyle="Normal" />
@@ -273,9 +274,52 @@
                                     <TextBox x:Name="ToastSourceBox" Grid.Column="0" Header="Source name" HorizontalAlignment="Stretch"/>
                                     <Button x:Name="BtnPickApp" Grid.Column="1" VerticalAlignment="Bottom" Click="OnPickAppClick" Content="Pick app..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
                                 </Grid>
-                                <ComboBox x:Name="ToastAppListCombo" Header="Installed apps" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnToastAppListChanged" />
-                                <TextBox x:Name="ToastAumidBox" Header="App ID" HorizontalAlignment="Stretch"/>
-                                <TextBox x:Name="ToastAttributionBox" Header="Attribution" HorizontalAlignment="Stretch"/>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="ToastAppListCombo" Grid.Column="0" Header="Installed apps" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnToastAppListChanged" />
+                                    <ComboBox x:Name="ToastPresetCombo" Grid.Column="1" Header="XML preset" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnToastPresetChanged" />
+                                </Grid>
+                                <Border x:Name="ToastIconHint" Style="{StaticResource FluentCardStyle}" Visibility="Collapsed" Padding="12,8,8,8">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE946;" FontSize="16" FontFamily="Segoe MDL2 Assets" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Top" Margin="0,2,0,0" Grid.Column="0" />
+                                        <TextBlock x:Name="ToastIconHintText" FontSize="13" Opacity="0.8" TextWrapping="Wrap" Grid.Column="1" Text="" />
+                                        <Button x:Name="BtnToastIconHintClose" Grid.Column="2" Width="28" Height="28" Padding="0" VerticalAlignment="Top" Click="OnToastIconHintCloseClick" Background="Transparent" BorderThickness="0">
+                                            <FontIcon Glyph="&#xE711;" FontSize="12" FontFamily="Segoe MDL2 Assets" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ToastIconBox" Grid.Column="0" GotFocus="OnIconBoxGotFocus" LostFocus="OnIconBoxLostFocus" HorizontalAlignment="Stretch">
+                                        <TextBox.Header>
+                                            <TextBlock x:Name="ToastIconHeader" FontStyle="Normal" />
+                                        </TextBox.Header>
+                                    </TextBox>
+                                    <Button x:Name="BtnBrowseIcon" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseIconClick" Content="Browse"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                    <Button x:Name="BtnUseAppIcon" Grid.Column="2" VerticalAlignment="Bottom" Click="OnUseAppIconClick" Content="Use app icon"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
+                                <TextBox x:Name="ToastAumidBox" Header="App ID" MaxLength="128" HorizontalAlignment="Stretch"/>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="ToastShowAttributionCheck" Grid.Column="0" Content="Show attribution" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                    <CheckBox x:Name="ToastSilentCheck" Grid.Column="1" Content="Silent" />
+                                </Grid>
+                                <TextBox x:Name="ToastAttributionBox" Header="Attribution" Visibility="Collapsed" HorizontalAlignment="Stretch"/>
                                 <Button x:Name="BtnClearRegistrations" Click="OnClearRegistrationsClick" Content="Clear leftover registrations"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
                                 <TextBox x:Name="ToastTitleBox" Header="Title" HorizontalAlignment="Stretch"/>
                                 <TextBox x:Name="ToastBodyBox" Header="Text" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" HorizontalAlignment="Stretch"/>
@@ -307,47 +351,27 @@
                                     <ComboBox x:Name="ToastKind2Combo" Grid.Column="1" VerticalAlignment="Bottom" MinWidth="160" HorizontalAlignment="Left" />
                                     <Button x:Name="BtnBrowseImage2" Grid.Column="2" VerticalAlignment="Bottom" Click="OnBrowseToastImage2Click" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
                                 </Grid>
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="ToastIconBox" Grid.Column="0" GotFocus="OnIconBoxGotFocus" LostFocus="OnIconBoxLostFocus" HorizontalAlignment="Stretch">
-                                        <TextBox.Header>
-                                            <TextBlock x:Name="ToastIconHeader" FontStyle="Normal" />
-                                        </TextBox.Header>
-                                    </TextBox>
-                                    <Button x:Name="BtnBrowseIcon" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseIconClick" Content="Browse"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
-                                    <Button x:Name="BtnUseAppIcon" Grid.Column="2" VerticalAlignment="Bottom" Click="OnUseAppIconClick" Content="Use app icon"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource FluentCardStyle}">
-                            <StackPanel Spacing="8">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <ComboBox x:Name="ToastScenarioCombo" Grid.Column="0" Header="Scenario" MinWidth="200" HorizontalAlignment="Left" />
-                                    <ComboBox x:Name="ToastDurationCombo" Grid.Column="1" Header="Duration" MinWidth="200" HorizontalAlignment="Left" />
-                                </Grid>
-                                <StackPanel Orientation="Horizontal" Spacing="16">
-                                    <CheckBox x:Name="ToastSilentCheck" Content="Silent" />
-                                    <CheckBox x:Name="ToastShowAttributionCheck" Content="Show attribution" />
+                                <CheckBox x:Name="ToastMoreOptionsCheck" Content="Show more customization options" Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                <StackPanel x:Name="ToastMoreOptionsPanel" Visibility="Collapsed" Spacing="8">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="ToastScenarioCombo" Grid.Column="0" Header="Scenario" MinWidth="200" HorizontalAlignment="Left" />
+                                        <ComboBox x:Name="ToastDurationCombo" Grid.Column="1" Header="Duration" MinWidth="200" HorizontalAlignment="Left" />
+                                    </Grid>
+                                    <TextBox x:Name="ToastDropdownBox" Header="Dropdown" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" HorizontalAlignment="Stretch" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="ToastProgressValueBox" Grid.Column="0" Header="Progress value" HorizontalAlignment="Stretch" />
+                                        <TextBox x:Name="ToastProgressStatusBox" Grid.Column="1" Header="Progress status" HorizontalAlignment="Stretch" />
+                                    </Grid>
+                                    <TextBox x:Name="ToastLaunchBox" Header="Launch" HorizontalAlignment="Stretch" />
                                 </StackPanel>
-                                <ComboBox x:Name="ToastPresetCombo" Header="XML preset" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnToastPresetChanged" />
-                                <TextBox x:Name="ToastDropdownBox" Header="Dropdown" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" HorizontalAlignment="Stretch" />
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="ToastProgressValueBox" Grid.Column="0" Header="Progress value" HorizontalAlignment="Stretch" />
-                                    <TextBox x:Name="ToastProgressStatusBox" Grid.Column="1" Header="Progress status" HorizontalAlignment="Stretch" />
-                                </Grid>
-                                <TextBox x:Name="ToastLaunchBox" Header="Launch" HorizontalAlignment="Stretch" />
                                 <TextBox x:Name="ToastXmlBox" Header="Toast XML" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="160" HorizontalAlignment="Stretch" />
                                 <Grid Margin="0,4,0,0" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
@@ -496,18 +520,18 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBox x:Name="SpecialStopIconBox" Grid.Column="0" Header="Program icon" HorizontalAlignment="Stretch"/>
-                                                <Button x:Name="BtnBrowseSpecialStopIcon" Grid.Column="1" VerticalAlignment="Bottom"
-                                                        Click="OnBrowseSpecialStopIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                                <TextBox x:Name="SpecialStopTitleIconBox" Grid.Column="0" Header="Title bar icon" HorizontalAlignment="Stretch"/>
+                                                <Button x:Name="BtnBrowseSpecialStopTitleIcon" Grid.Column="1" VerticalAlignment="Bottom"
+                                                        Click="OnBrowseSpecialStopTitleIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
                                             </Grid>
-                                            <Grid Grid.Column="1" ColumnSpacing="8">
+                                            <Grid x:Name="SpecialStopProgramIconGrid" Grid.Column="1" ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBox x:Name="SpecialStopTitleIconBox" Grid.Column="0" Header="Title bar icon" HorizontalAlignment="Stretch"/>
-                                                <Button x:Name="BtnBrowseSpecialStopTitleIcon" Grid.Column="1" VerticalAlignment="Bottom"
-                                                        Click="OnBrowseSpecialStopTitleIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                                <TextBox x:Name="SpecialStopIconBox" Grid.Column="0" Header="Program icon" HorizontalAlignment="Stretch"/>
+                                                <Button x:Name="BtnBrowseSpecialStopIcon" Grid.Column="1" VerticalAlignment="Bottom"
+                                                        Click="OnBrowseSpecialStopIconClick" Content="Browse..."  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
                                             </Grid>
                                         </Grid>
                                         <Grid x:Name="SpecialIconIndexGrid" ColumnSpacing="12" Visibility="Collapsed">
@@ -515,9 +539,9 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <ComboBox x:Name="SpecialStopIconIndexCombo" Grid.Column="0" Header="Icon index"
+                                            <ComboBox x:Name="SpecialStopTitleIconIndexCombo" Grid.Column="0" Header="Icon index"
                                                       MinWidth="200" HorizontalAlignment="Left"/>
-                                            <ComboBox x:Name="SpecialStopTitleIconIndexCombo" Grid.Column="1" Header="Icon index"
+                                            <ComboBox x:Name="SpecialStopIconIndexCombo" Grid.Column="1" Header="Icon index"
                                                       MinWidth="200" HorizontalAlignment="Left"/>
                                         </Grid>
                                         <Grid ColumnSpacing="12">
@@ -546,7 +570,9 @@
                                             <TextBox x:Name="SpecialOption4Box" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"/>
                                             <TextBox x:Name="SpecialOption5Box" Grid.Row="2" Grid.Column="0" HorizontalAlignment="Stretch"/>
                                         </Grid>
-                                        <TextBox x:Name="SpecialStopDetailBox" Header="Problem details" HorizontalAlignment="Stretch"/>
+                                        <CheckBox x:Name="SpecialShowDetailsCheck" Content="Show problem details" Visibility="Collapsed"
+                                                  Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" />
+                                        <TextBox x:Name="SpecialStopDetailBox" Header="Problem details" HorizontalAlignment="Stretch" Visibility="Collapsed"/>
                                     </StackPanel>
                                 </StackPanel>
 
@@ -652,10 +678,10 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyCtrlCheck" Grid.Column="0" Padding="4,2" Content="Ctrl" />
-                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyAltCheck" Grid.Column="1" Padding="4,2" Content="Alt" />
-                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyShiftCheck" Grid.Column="2" Padding="4,2" Content="Shift" />
-                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyWinCheck" Grid.Column="3" Padding="4,2" Content="Win" />
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyCtrlCheck" Grid.Column="0" Padding="8,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center" Content="CTRL" />
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyAltCheck" Grid.Column="1" Padding="8,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center" Content="ALT" />
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyShiftCheck" Grid.Column="2" Padding="8,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center" Content="SHIFT" />
+                                    <CheckBox Checked="OnSettingsChanged" Unchecked="OnSettingsChanged" x:Name="HotkeyWinCheck" Grid.Column="3" Padding="8,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center" Content="WIN" />
                                 </Grid>
                                 <ComboBox x:Name="HotkeyKeyCombo" Header="Main key" SelectionChanged="OnHotkeyKeyChanged" MinWidth="200" HorizontalAlignment="Left"/>
                                 <TextBlock x:Name="HotkeyPreviewText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" Text="" />
@@ -717,13 +743,13 @@
                                     <HyperlinkButton x:Name="AboutCheckUpdateLink" Click="OnCheckUpdateClick" Content="Check for updates" />
                                 </StackPanel>
                                 <TextBlock x:Name="AboutAuthorsHeader" FontSize="15" FontWeight="SemiBold" Text="作者" />
-                                <StackPanel x:Name="AboutAuthorsList" Spacing="18" />
+                                <Grid x:Name="AboutAuthorsList" ColumnSpacing="18" RowSpacing="18" />
                                 <TextBlock x:Name="AboutTrailblazersHeader" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" Text="早期测试者" />
-                                <StackPanel x:Name="AboutTrailblazersList" Spacing="18" />
+                                <Grid x:Name="AboutTrailblazersList" ColumnSpacing="18" RowSpacing="18" />
                                 <TextBlock x:Name="AboutThanksHeader" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" Text="特别感谢" />
-                                <StackPanel x:Name="AboutThanksList" Spacing="18" />
+                                <Grid x:Name="AboutThanksList" ColumnSpacing="18" RowSpacing="18" />
                                 <TextBlock x:Name="AboutContributorsHeader" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" Text="贡献者" />
-                                <StackPanel x:Name="AboutContributorsList" Spacing="18" />
+                                <Grid x:Name="AboutContributorsList" ColumnSpacing="18" RowSpacing="18" />
                             </StackPanel>
                         </Border>
                     </Grid>

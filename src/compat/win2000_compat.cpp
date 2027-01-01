@@ -1,6 +1,8 @@
-// i686 libgcc.a (GCC 16.2) imports Vista-only APIs through __imp_ thunks; Win2000/XP loaders reject the exe before main.
-// Defining those data symbols here redirects the calls to the Win2000-level implementations below.
-// Re-check objdump -p after changing the toolchain or GCC version.
+/*
+ i686 libgcc.a (GCC 16.2) imports Vista-only APIs through __imp_ thunks; Win2000/XP loaders reject the exe before main.
+ Defining those data symbols here redirects the calls to the Win2000-level implementations below.
+ Re-check objdump -p after changing the toolchain or GCC version.
+*/
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

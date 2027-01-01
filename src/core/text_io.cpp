@@ -19,7 +19,13 @@ bool EnsureParentDirectory(const std::string& path) {
   const DWORD attributes = ::GetFileAttributesW(wide.c_str());
   if (attributes != INVALID_FILE_ATTRIBUTES)
     return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-  return ::SHCreateDirectoryExW(0, wide.c_str(), 0) == ERROR_SUCCESS;
+  const int rc = ::SHCreateDirectoryExW(0, wide.c_str(), 0);
+  if (rc == ERROR_SUCCESS) return true;
+  // Some shell32 versions report ERROR_ALREADY_EXISTS or a stub failure;
+  // trust the filesystem instead of the return code.
+  const DWORD after = ::GetFileAttributesW(wide.c_str());
+  return after != INVALID_FILE_ATTRIBUTES &&
+         (after & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
 HANDLE OpenFileWide(const std::string& path, bool for_write) {

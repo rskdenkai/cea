@@ -13,8 +13,11 @@ struct UacSampleOptions {
   std::string file_name;
   bool sign;
   bool launch;
+  // Ask the real consent.exe for its red "program blocked" refusal.
+  bool blocked_prompt;
 
-  UacSampleOptions() : icon_index(0), sign(false), launch(true) {}
+  UacSampleOptions()
+      : icon_index(0), sign(false), launch(true), blocked_prompt(false) {}
 };
 
 struct UacSampleResult {
@@ -43,11 +46,13 @@ void ScheduleUacCertificateCleanup();
 // Vista+ without elevation: the admin hint and restart button must stay visible.
 bool UacNeedsElevation();
 
-// Starts an elevated copy of this front end, then retires the current instance
-// (releasing the single-instance mutex) so the replacement can own the UI.
-// "line" is the product line ("Win32" / "Relive" / "Modern") whose front end
-// must come back; it is forwarded to the universal launcher when needed.
-// Returns false only when elevation was refused or failed.
+/*
+ Starts an elevated copy of this front end, then retires the current instance
+ (releasing the single-instance mutex) so the replacement can own the UI.
+ "line" is the product line ("Win32" / "Relive" / "Modern") whose front end
+ must come back; it is forwarded to the universal launcher when needed.
+ Returns false only when elevation was refused or failed.
+*/
 bool RestartSelfElevated(void* owner_hwnd, const wchar_t* line = nullptr,
                          const wchar_t* page = nullptr);
 

@@ -87,6 +87,7 @@ enum {
   kIdEditSpecialStopOption1, kIdEditSpecialStopOption2,
   kIdEditSpecialStopOption3, kIdEditSpecialStopOption4,
   kIdEditSpecialStopOption5, kIdEditSpecialStopDetail,
+  kIdToggleSpecialShowDetails,
   kIdBtnResetDialogCustom,
   kIdEditUacName = 1200, kIdEditUacPublisher, kIdComboUacSign,
   kIdBtnGenerateUac, kIdEditUacIcon, kIdBtnBrowseUacIcon,
@@ -101,7 +102,8 @@ enum {
   kIdEditFileNameUnfocused,
   kIdBtnPrepareLocale = 1240, kIdBtnResetSettings,
   kIdToggleConfirmExit = 1243, kIdComboCloseAction = 1244,
-  kIdToggleDesktopTextShadow = 1250, kIdComboLayoutDirection
+  kIdToggleDesktopTextShadow = 1250, kIdComboLayoutDirection,
+  kIdToggleKeepCeaVisible, kIdToggleShowAttribution
 };
 
 enum { kPageHome = 0, kPageDialog, kPageToast, kPageBalloon,
@@ -119,6 +121,7 @@ const unsigned int kTrayCallbackRelive = WM_APP + 4;
 const int kTrayMenuOpen = 0x9001, kTrayMenuExit = 0x9002;
 const wchar_t kClassWin32[] = L"CEA_MainWindow_W";
 const wchar_t kClassRelive[] = L"CEA_MainWindow_R";
+const wchar_t kClassReliveEx[] = L"CEA_MainWindow_E";
 const int kNavBase = 208, kPad = 28, kStatusH = 30;
 
 int g_scale = 100;
@@ -127,6 +130,7 @@ HWND g_hwnd = 0;
 HWND g_frame_overlay = 0;
 int g_page = kPageHome, g_scroll = 0, g_hover_nav = -1;
 bool g_classic = false;
+bool g_reliveex_line = false;
 bool g_native_controls = true;
 bool g_delay_placeholder = false, g_icon_placeholder = false;
 bool g_toast_capable = false, g_hotkey_registered = false;
@@ -135,6 +139,9 @@ bool g_rtl = false;
 const unsigned int kMsgLayoutRestart = WM_APP + 7;
 const unsigned int kMsgComboRows = WM_APP + 8;
 std::string g_layout_restart_focus;
+int g_layout_restart_seconds = 0;
+bool g_layout_restart_pending = false;
+bool g_layout_restart_origin_rtl = false;
 std::string g_startup_focus;
 std::wstring g_status;
 std::map<int, bool> g_toggles;
@@ -148,9 +155,11 @@ int g_name_hint_target=0;
 bool g_name_hint_rebuilding=false;
 const UINT kNameHintTimer=0x0CEA;
 const UINT kMarqueeTimer=0x0CEB;
+const UINT kLayoutRestartTimer=0x0CEC;
 int g_marquee_phase=0;
 bool g_marquee_running=false;
-std::vector<std::wstring> g_app_list_names, g_app_list_icons;
+bool g_nav_hot=false, g_nav_dragging=false;
+std::vector<std::wstring> g_app_list_names, g_app_list_icons, g_app_list_aumids;
 std::vector<CreditEntry> g_authors, g_trailblazers, g_thanks, g_contributors;
 
 struct LinkRect { RECT r; std::string url; };
@@ -167,11 +176,53 @@ unsigned int TrayUid() { return g_classic ? kTrayUidRelive : kTrayUidWin32; }
 unsigned int TrayCallback() {
   return g_classic ? kTrayCallbackRelive : kTrayCallbackWin32;
 }
-const wchar_t* WindowClass() { return g_classic ? kClassRelive : kClassWin32; }
+const wchar_t* WindowClass() {
+  return g_reliveex_line ? kClassReliveEx : (g_classic ? kClassRelive : kClassWin32);
+}
 const int kClassicW = 600, kClassicH = 500;
 void WindowSize(int* w, int* h) {
   *w = g_classic ? kClassicW * g_scale / 100 : S(1120);
   *h = g_classic ? kClassicH * g_scale / 100 : S(760);
+}
+int NavWidth(int cw){
+  const AppConfig* c=g_self?g_self->config():0;
+  int pct=c?c->nav_width_percent:20;
+  if(pct<16)pct=16;
+  if(pct>30)pct=30;
+  int w=cw*pct/100;
+  const int minimum=S(g_classic?160:kNavBase)*80/100;
+  const int maximum=cw*30/100;
+  if(w<minimum)w=minimum;
+  if(w>maximum)w=maximum;
+  return w;
+}
+void PersistWindowGeometry(){
+  if(!g_self||!g_self->config())return;
+  std::string error;
+  SaveConfig(g_self->config_path(),*g_self->config(),&error);
+}
+void ApplyWindowGeometry(){
+  if(!g_hwnd||!g_self||!g_self->config())return;
+  int base_w=0,base_h=0; WindowSize(&base_w,&base_h);
+  if(base_w<=0||base_h<=0)return;
+  const AppConfig* c=g_self->config();
+  int w=base_w*c->window_scale/100;
+  if(w<base_w*70/100)w=base_w*70/100;
+  if(w>base_w*150/100)w=base_w*150/100;
+  int h=c->window_height>0?c->window_height:base_h;
+  if(h<base_h*80/100)h=base_h*80/100;
+  RECT work={0,0,0,0};
+  if(::SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)){
+    const int limit=work.bottom-work.top;
+    if(limit>0&&h>limit)h=limit;
+  }
+  RECT frame={0,0,w,h};
+  const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|
+                    WS_MAXIMIZEBOX|WS_THICKFRAME|WS_CLIPCHILDREN|
+                    (g_native_controls?WS_VSCROLL:0);
+  if(::AdjustWindowRectEx(&frame,style,FALSE,0))
+    ::SetWindowPos(g_hwnd,0,0,0,frame.right-frame.left,frame.bottom-frame.top,
+                   SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
 }
 int Win32ScreenFitPercent(){
   int w=0,h=0; WindowSize(&w,&h);
@@ -209,18 +260,22 @@ UINT TextFlags(UINT f,bool rtl){
   return out;
 }
 UINT RtlFlags(UINT f){return TextFlags(f,g_rtl);}
-// WS_EX_RIGHT cancels RTL reading on BUTTON/EDIT classes; the mirrored layout
-// plus WS_EX_RTLREADING is what makes native captions right-aligned.
-// LAYOUTRTL mirrors the control's DC; combined with owner-drawn entries it
-// flips glyphs twice and leaves ClearType fringes. Alignment styles and
-// RTLREADING are enough for the whole UI.
+/*
+ WS_EX_RIGHT cancels RTL reading on BUTTON/EDIT classes; the mirrored layout
+ plus WS_EX_RTLREADING is what makes native captions right-aligned.
+ LAYOUTRTL mirrors the control's DC; combined with owner-drawn entries it
+ flips glyphs twice and leaves ClearType fringes. Alignment styles and
+ RTLREADING are enough for the whole UI.
+*/
 DWORD RtlControlExStyle(const wchar_t* cls){
   (void)cls;
   return g_rtl?WS_EX_RTLREADING:0;
 }
-// Push-button captions stay centred in both directions; check boxes use
-// BS_LEFT, which WS_EX_LAYOUTRTL mirrors to the physical right edge.
-// Edit keeps ES_LEFT and is mirrored by the ex style.
+/*
+ Push-button captions stay centred in both directions; check boxes use
+ BS_LEFT, which WS_EX_LAYOUTRTL mirrors to the physical right edge.
+ Edit keeps ES_LEFT and is mirrored by the ex style.
+*/
 DWORD RtlControlStyle(DWORD st,const wchar_t* cls){
   if(::lstrcmpW(cls,L"Button")==0){
     const DWORD low=st&0xF;
@@ -300,9 +355,32 @@ void UpdateRtlState(){
       (dir==kLayoutByLanguage&&IsRtlLanguage(c->language)));
   if(rtl==g_rtl)return;
   const bool runtime=g_hwnd!=0;
+  const bool origin_rtl=g_rtl;
   g_rtl=rtl;
   ApplyNativeRtlStyles();
-  if(runtime)::PostMessageW(g_hwnd,kMsgLayoutRestart,0,0);
+  if(runtime){
+    /* Switching back to the original direction before the countdown
+       expires restores the process it was started with, so no restart is
+       needed: stop the timer and report the cancellation. */
+    if(g_layout_restart_pending&&rtl==g_layout_restart_origin_rtl){
+      ::KillTimer(g_hwnd,kLayoutRestartTimer);
+      g_layout_restart_pending=false;
+      g_layout_restart_seconds=0;
+      g_layout_restart_focus.clear();
+      if(g_self&&g_self->locale())
+        g_self->SetStatus(g_self->locale()->Get(keys::kLogLayoutRestartCanceled));
+      return;
+    }
+    /* Give the user three seconds to see the new log line before the
+       native-control restart; the status counts down once per second. */
+    g_layout_restart_pending=true;
+    g_layout_restart_origin_rtl=origin_rtl;
+    g_layout_restart_seconds=3;
+    if(g_self&&g_self->locale())
+      g_self->SetStatus(g_self->locale()->Format(keys::kLogLayoutRestart,
+          std::to_string(g_layout_restart_seconds)));
+    ::SetTimer(g_hwnd,kLayoutRestartTimer,1000,0);
+  }
 }
 int TextWidth(HDC dc,const std::wstring& text,HFONT font);
 int NameHintBoxHeight(int id);
@@ -420,8 +498,10 @@ std::wstring LocaleUiFontFace() {
 }
 HFONT MakeFont(int px, int weight, bool italic) {
   const std::wstring& locale_face = g_ui_font_face;
-  // Relive keeps DEFAULT_GUI_FONT (CJK via font linking) unless a modern CJK
-  // face is actually installed; ClearType fringes would show up in its DIB.
+  /*
+   Relive keeps DEFAULT_GUI_FONT (CJK via font linking) unless a modern CJK
+   face is actually installed; ClearType fringes would show up in its DIB.
+  */
   const bool os_font = g_self && g_self->config() &&
                        g_self->config()->system_font;
   if ((g_classic && locale_face.empty()) || os_font) {
@@ -476,16 +556,31 @@ void DrawTxt(HDC dc, const std::wstring& text, RECT r, COLORREF color,
   ::SetBkMode(dc, TRANSPARENT);
   UINT out=flags;
   if(rtl){
-    // GDI only shapes complex scripts when DT_RTLREADING keeps the DT_LEFT
-    // anchor. DT_RIGHT makes it emit isolated, LTR-ordered Arabic glyphs (or
-    // nothing at all on a 32bpp DIB), so anchor the box at the trailing edge
-    // instead of flipping the alignment bit.
+    /*
+     GDI only shapes complex scripts when DT_RTLREADING keeps the DT_LEFT
+     anchor. DT_RIGHT makes it emit isolated, LTR-ordered Arabic glyphs (or
+     nothing at all on a 32bpp DIB), so anchor the box at the trailing edge
+     instead of flipping the alignment bit.
+    */
+    bool complex=false;
+    for(std::size_t i=0;i<text.size();++i){
+      const wchar_t ch=text[i];
+      if((ch>=0x0590&&ch<=0x08FF)||(ch>=0xFB1D&&ch<=0xFEFF)){
+        complex=true; break;}
+    }
     out=(out|DT_RTLREADING)&~DT_RIGHT;
     if(!(out&(DT_LEFT|DT_CENTER)))out|=DT_LEFT;
-    if(!preserve_box&&!(out&DT_CENTER)&&(flags&DT_SINGLELINE)){
-      const UINT measure=out&~(DT_END_ELLIPSIS|DT_PATH_ELLIPSIS|
-                               DT_WORD_ELLIPSIS);
+    if(!complex&&!(out&DT_CENTER)){
+      out=(out|DT_RIGHT)&~DT_LEFT;
+    } else if(!preserve_box&&!(out&DT_CENTER)&&
+              (flags&(DT_SINGLELINE|DT_WORDBREAK))){
+      UINT measure=out&~(DT_END_ELLIPSIS|DT_PATH_ELLIPSIS|
+                         DT_WORD_ELLIPSIS);
       RECT probe=r;
+      if(flags&DT_WORDBREAK){
+        measure&=~DT_WORDBREAK;
+        probe.right=probe.left+32767;
+      }
       ::DrawTextW(dc,text.c_str(),-1,&probe,
                   measure|DT_CALCRECT|DT_NOPREFIX);
       const int w=probe.right-probe.left;
@@ -592,6 +687,69 @@ unsigned int AvatarAssetId(const std::string& name) {
   return EmbeddedAssetId("avatar_" + stem + ".rgba");
 }
 
+/* NT 4.0 and plain Win95 have no AlphaBlend at all, and Win98/ME sometimes
+   refuse it once the GDI heap is tight. Composite into a screen-depth bitmap
+   read back with GetDIBits, then blit the result, using only Win95-level GDI. */
+bool SoftwareAlphaBlend(HDC dc, int x, int y, int size,
+                        const unsigned char* src, int w, int h) {
+  if (!src || size <= 0 || w <= 0 || h <= 0) return false;
+  HDC mem = ::CreateCompatibleDC(dc);
+  HBITMAP bmp = ::CreateCompatibleBitmap(dc, size, size);
+  if (!mem || !bmp) {
+    if (bmp) ::DeleteObject(bmp);
+    if (mem) ::DeleteDC(mem);
+    return false;
+  }
+  HGDIOBJ old = ::SelectObject(mem, bmp);
+  ::BitBlt(mem, 0, 0, size, size, dc, x, y, SRCCOPY);
+  ::SelectObject(mem, old);
+  BITMAPINFO bi;
+  ZeroMemory(&bi, sizeof(bi));
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = size;
+  bi.bmiHeader.biHeight = size;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  std::vector<unsigned char> bg(static_cast<std::size_t>(size) * size * 4, 0);
+  // The bitmap must not be selected into a DC while GetDIBits/SetDIBits run.
+  bool ok = ::GetDIBits(mem, bmp, 0, static_cast<UINT>(size), &bg[0], &bi,
+                        DIB_RGB_COLORS) != 0;
+  if (ok) {
+    const std::size_t row = static_cast<std::size_t>(size) * 4;
+    for (int py = 0; py < size; ++py) {
+      const int sy = py * h / size;
+      const std::size_t dest =
+          static_cast<std::size_t>(size - 1 - py) * row;
+      for (int px = 0; px < size; ++px) {
+        const int sx = px * w / size;
+        const unsigned char* s = src +
+            (static_cast<std::size_t>(sy) * w + sx) * 4;
+        const unsigned int a = s[3];
+        if (!a) continue;
+        const std::size_t o = dest + static_cast<std::size_t>(px) * 4;
+        const unsigned int rest = 255 - a;
+        // Embedded RGBA is premultiplied BGRA, matching AC_SRC_ALPHA.
+        for (int c = 0; c < 3; ++c)
+          bg[o + c] = static_cast<unsigned char>(
+              static_cast<unsigned int>(s[c]) +
+              static_cast<unsigned int>(bg[o + c]) * rest / 255);
+        bg[o + 3] = 255;
+      }
+    }
+    ok = ::SetDIBits(mem, bmp, 0, static_cast<UINT>(size), &bg[0], &bi,
+                     DIB_RGB_COLORS) != 0;
+  }
+  if (ok) {
+    old = ::SelectObject(mem, bmp);
+    ok = ::BitBlt(dc, x, y, size, size, mem, 0, 0, SRCCOPY) != FALSE;
+    ::SelectObject(mem, old);
+  }
+  ::DeleteObject(bmp);
+  ::DeleteDC(mem);
+  return ok;
+}
+
 bool DrawRgba(HDC dc, int x, int y, int size, unsigned int id, bool round) {
   std::vector<unsigned char> bytes;
   if (!ReadEmbeddedAsset(id, &bytes) || bytes.size() < 8) return false;
@@ -605,7 +763,6 @@ bool DrawRgba(HDC dc, int x, int y, int size, unsigned int id, bool round) {
   // Probe both AlphaBlend (msimg32.dll, Win2000~Win7) and GdiAlphaBlend (newer alias).
   DynamicLibrary msimg, gdi;
   FnGdiAlphaBlend blend = AlphaBlendFn(&msimg, &gdi);
-  if (!blend) return false;
   BITMAPINFO bi; ZeroMemory(&bi, sizeof(bi));
   bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bi.bmiHeader.biWidth = static_cast<LONG>(w);
@@ -637,12 +794,16 @@ bool DrawRgba(HDC dc, int x, int y, int size, unsigned int id, bool round) {
   bf.BlendOp = AC_SRC_OVER;
   bf.SourceConstantAlpha = 255;
   bf.AlphaFormat = AC_SRC_ALPHA;
-  const BOOL ok = blend(dc, x, y, size, size, mem, 0, 0, static_cast<int>(w),
-                        static_cast<int>(h), bf);
+  BOOL ok = blend
+      ? blend(dc, x, y, size, size, mem, 0, 0, static_cast<int>(w),
+              static_cast<int>(h), bf)
+      : FALSE;
   ::SelectObject(mem, old);
   ::DeleteDC(mem);
   ::DeleteObject(bmp);
-  return ok != FALSE;
+  if (ok) return true;
+  return SoftwareAlphaBlend(dc, x, y, size, &bytes[8],
+                            static_cast<int>(w), static_cast<int>(h));
 }
 
 bool DrawGlyphSupersampled(HDC dc, int x, int y, int size, int kind,
@@ -818,6 +979,11 @@ struct Layout {
   std::vector<NavSpec> nav;
 };
 Layout g_layout;
+int NavEdgeX(){
+  const Layout& L=g_layout;
+  return g_rtl?L.content_x+L.content_w+S(kPad)/2
+              :L.content_x-S(kPad)/2;
+}
 void MirrorLayout(Layout& L){
   if(!g_rtl)return;
   const int cw=L.cw, frame=L.content_w;
@@ -830,6 +996,69 @@ void MirrorLayout(Layout& L){
     L.nav[i].r.left=cw-right; L.nav[i].r.right=cw-left;
   }
   L.content_x=cw-L.content_x-frame;
+}
+struct ColumnChunk { int start_y, end_y, dx, dy; };
+void ReflowColumns(Layout& L,int full_w,int col_w,int cols,int gap){
+  struct Row { int y,h; };
+  std::vector<Row> rows;
+  for(std::size_t i=0;i<L.cards.size();++i){
+    const Card& c=L.cards[i]; if(c.page!=g_page)continue;
+    bool found=false;
+    for(std::size_t j=0;j<rows.size();++j)
+      if(rows[j].y==c.y){rows[j].h=c.h>rows[j].h?c.h:rows[j].h;found=true;break;}
+    if(!found)rows.push_back(Row{c.y,c.h});
+  }
+  if(rows.size()<2)return;
+  std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.y<b.y;});
+  for(std::size_t i=0;i<rows.size();++i)rows[i].h+=gap;
+  int total=0; for(std::size_t i=0;i<rows.size();++i)total+=rows[i].h;
+  const int target=total/cols;
+  std::vector<ColumnChunk> chunks;
+  std::size_t first=0; int acc=0;
+  for(std::size_t i=0;i<rows.size();++i){
+    acc+=rows[i].h;
+    const bool last_chunk=chunks.size()==static_cast<std::size_t>(cols-1);
+    if(last_chunk||i+1==rows.size()||
+       (acc>=target*(static_cast<int>(chunks.size())+1)&&i+1<rows.size())){
+      const int start=rows[first].y;
+      const int end=rows[i].y+rows[i].h;
+      const int slot=static_cast<int>(chunks.size());
+      const int dx=(g_rtl?(cols-1-slot):slot)*(col_w+gap);
+      chunks.push_back(ColumnChunk{start,end,dx,rows[0].y-start});
+      first=i+1; acc=0;
+      if(static_cast<int>(chunks.size())>=cols)break;
+    }
+  }
+  if(chunks.empty())return;
+  auto Pick = [&chunks](int cy) -> const ColumnChunk* {
+    for(std::size_t i=0;i<chunks.size();++i)
+      if(cy<chunks[i].end_y)return &chunks[i];
+    return &chunks[chunks.size()-1];
+  };
+  for(std::size_t i=0;i<L.cards.size();++i){Card& c=L.cards[i];
+    if(c.page!=g_page)continue; const ColumnChunk* k=Pick(c.y+c.h/2);
+    c.x+=k->dx; c.y+=k->dy;}
+  for(std::size_t i=0;i<L.labels.size();++i){Label& l=L.labels[i];
+    if(l.page!=g_page)continue; const ColumnChunk* k=Pick(l.y+l.h/2);
+    l.x+=k->dx; l.y+=k->dy;}
+  for(std::size_t i=0;i<L.controls.size();++i){Control& c=L.controls[i];
+    if(c.page!=g_page)continue; const ColumnChunk* k=Pick(c.y+c.h/2);
+    c.x+=k->dx; c.y+=k->dy;}
+  for(std::size_t i=0;i<L.glyphs.size();++i){GlyphSpec& g=L.glyphs[i];
+    if(g.page!=g_page)continue; const ColumnChunk* k=Pick(g.y+g.size/2);
+    g.x+=k->dx; g.y+=k->dy;}
+  int max_h=0;
+  for(std::size_t i=0;i<L.cards.size();++i)
+    if(L.cards[i].page==g_page&&L.cards[i].y+L.cards[i].h>max_h)
+      max_h=L.cards[i].y+L.cards[i].h;
+  for(std::size_t i=0;i<L.controls.size();++i)
+    if(L.controls[i].page==g_page&&L.controls[i].y+L.controls[i].h>max_h)
+      max_h=L.controls[i].y+L.controls[i].h;
+  for(std::size_t i=0;i<L.labels.size();++i)
+    if(L.labels[i].page==g_page&&L.labels[i].y+L.labels[i].h>max_h)
+      max_h=L.labels[i].y+L.labels[i].h;
+  L.virtual_h=max_h+S(24);
+  L.content_w=full_w;
 }
 
 void AddCard(Layout& L,int p,int x,int y,int w,int h){L.cards.push_back(Card(p,x,y,w,h));}
@@ -905,7 +1134,8 @@ std::string SpecialTypeHere() {
   return types.empty() ? std::string() : types[0];
 }
 bool StoppedTitleField(){
-  return SpecialMode()&&SpecialTypeHere()=="stopped";
+  const std::string type=SpecialTypeHere();
+  return SpecialMode()&&(type=="stopped"||type=="not_responding");
 }
 int SpecialColorIndex(const std::string& id) {
   for (int i = 0; i < SpecialBsodColorCount(); ++i)
@@ -941,19 +1171,21 @@ void BuildHome(Layout& L) {
   const int p=kPageHome, gap=S(16), w=(inner-gap)/2, h=S(158), y0=L.body_y;
   const int x0=side+(inner-gap-2*w)/2;
   struct E { int id,glyph; const char *title,*desc,*button; };
-  const bool balloon_card=!g_toast_capable;
-  const E items[6]={
-    {kIdBtnHomeCapture,kIconCapture,keys::kWindowNavCapture,keys::kWindowCardCaptureDesc,keys::kWindowCardOpenCapture},
-    {kIdBtnHomeDialog,kIconDialog,keys::kWindowNavDialog,keys::kWindowCardDialogDesc,keys::kWindowCardOpenDialog},
-    {kIdBtnHomeToast,balloon_card?kIconBalloon:kIconToast,
-      balloon_card?keys::kBalloonPageTitle:keys::kWindowNavToast,
-      balloon_card?keys::kBalloonPageSubtitle:keys::kWindowCardToastDesc,
-      balloon_card?keys::kWindowCardOpenBalloon:keys::kWindowCardOpenToast},
-    {kIdBtnHomeIcons,kIconDesktop,keys::kCaptureDesktopIcons,keys::kWindowCardIconsDesc,keys::kWindowCaptureNow},
-    {kIdBtnHomeCompose,kIconMerge,keys::kWindowCardMergeBmps,keys::kWindowCardComposeDesc,keys::kComposeExport},
-    {kIdBtnHomeSettings,kIconSettings,keys::kSettingsTitle,keys::kWindowCardSettingsDesc,keys::kWindowCardOpenSettings}};
-  for(int i=0;i<6;++i){
-    const int x=x0+(i%2)*(w+gap), y=y0+(i/2)*(h+gap);
+  const bool balloon_card=!g_toast_capable&&!g_reliveex_line;
+  std::vector<E> items;
+  items.push_back(E{kIdBtnHomeCapture,kIconCapture,keys::kWindowNavCapture,keys::kWindowCardCaptureDesc,keys::kWindowCardOpenCapture});
+  items.push_back(E{kIdBtnHomeDialog,kIconDialog,keys::kWindowNavDialog,keys::kWindowCardDialogDesc,keys::kWindowCardOpenDialog});
+  if(g_toast_capable)
+    items.push_back(E{kIdBtnHomeToast,kIconToast,keys::kWindowNavToast,
+                      keys::kWindowCardToastDesc,keys::kWindowCardOpenToast});
+  else if(balloon_card)
+    items.push_back(E{kIdBtnHomeToast,kIconBalloon,keys::kBalloonPageTitle,
+                      keys::kBalloonPageSubtitle,keys::kWindowCardOpenBalloon});
+  items.push_back(E{kIdBtnHomeIcons,kIconDesktop,keys::kCaptureDesktopIcons,keys::kWindowCardIconsDesc,keys::kWindowCaptureNow});
+  items.push_back(E{kIdBtnHomeCompose,kIconMerge,keys::kWindowCardMergeBmps,keys::kWindowCardComposeDesc,keys::kComposeExport});
+  items.push_back(E{kIdBtnHomeSettings,kIconSettings,keys::kSettingsTitle,keys::kWindowCardSettingsDesc,keys::kWindowCardOpenSettings});
+  for(std::size_t i=0;i<items.size();++i){
+    const int x=x0+static_cast<int>(i%2)*(w+gap), y=y0+static_cast<int>(i/2)*(h+gap);
     AddCard(L,p,x,y,w,h);
     const int icon_size=g_classic?S(24):S(20);
     const int icon_inset=(S(24)-icon_size)/2;
@@ -971,7 +1203,12 @@ void BuildCapture(Layout& L) {
   AddLiteral(L,p,in,y+S(16),full,S(24),T(keys::kWindowCaptureOptions),16,true);
   int yy=y+S(52);
   AddField(L,p,kIdComboTarget,kCombo,in,yy,half,S(28),keys::kWindowCaptureTarget);
-  AddField(L,desktop?hidden:p,kIdComboMethod,kCombo,in+half+S(16),yy,half,S(28),keys::kWindowCaptureMethod); yy+=S(62);
+  // Overlay selection needs layered windows; ReliveEX only offers the hotkey path.
+  AddField(L,desktop||g_reliveex_line?hidden:p,kIdComboMethod,kCombo,
+           in+half+S(16),yy,half,S(28),keys::kWindowCaptureMethod);
+  yy+=S(62);
+  AddCtl(L,desktop?hidden:p,kIdToggleKeepCeaVisible,kToggle,in,yy,full,S(26),keys::kCaptureKeepCea);
+  if(!desktop)yy+=S(38);
   const bool xp_shadow=desktop&&caps::HasDesktopIconTextShadow(g_self->version());
   if(desktop){
     AddField(L,p,kIdEditDelay,kEdit,in,yy,half,S(28),keys::kWindowCaptureIconsDelay);
@@ -986,9 +1223,13 @@ void BuildCapture(Layout& L) {
   }
   if(!xp_shadow)
     AddCtl(L,hidden,kIdToggleDesktopTextShadow,kToggle,in,yy,full,S(26),keys::kCaptureDesktopTextShadow);
-  AddCtl(L,p,kIdToggleNotifyCapture,kToggle,in,yy,full,S(26),keys::kSettingsNotifyOnCapture); yy+=S(42);
+  // No balloon/Toast shell before Win8, so there is nothing to notify with.
+  AddCtl(L,g_reliveex_line?hidden:p,kIdToggleNotifyCapture,kToggle,in,yy,full,
+         S(26),keys::kSettingsNotifyOnCapture);
+  if(!g_reliveex_line)yy+=S(42);
   AddCtl(L,p,kIdBtnCapture,kButton,in,yy,S(180),S(34),keys::kWindowCaptureNow,true);
-  AddCtl(L,p,kIdBtnShowNotify,kButton,in+S(192),yy,S(180),S(34),keys::kWindowShowNotification);
+  AddCtl(L,g_reliveex_line?hidden:p,kIdBtnShowNotify,kButton,in+S(192),yy,
+         S(180),S(34),keys::kWindowShowNotification);
   const int card_h=yy-y+S(50);
   AddCard(L,p,0,y,L.content_w,card_h);
   y+=card_h+S(20);
@@ -1026,7 +1267,8 @@ void ReserveDialogControls(Layout& L,int p){
     {kIdComboSpecialStopCount,kCombo,0},{kIdBtnSpecialAddOption,kButton,0},
     {kIdEditSpecialStopOption1,kEdit,0},{kIdEditSpecialStopOption2,kEdit,0},
     {kIdEditSpecialStopOption3,kEdit,0},{kIdEditSpecialStopOption4,kEdit,0},
-    {kIdEditSpecialStopOption5,kEdit,0},{kIdEditSpecialStopDetail,kEdit,0}};
+    {kIdEditSpecialStopOption5,kEdit,0},{kIdEditSpecialStopDetail,kEdit,0},
+    {kIdToggleSpecialShowDetails,kToggle,0}};
   for(std::size_t i=0;i<sizeof(refs)/sizeof(refs[0]);++i){
     bool found=false;
     for(std::size_t j=0;j<L.controls.size();++j)
@@ -1043,8 +1285,9 @@ void BuildDialog(Layout& L) {
   const std::string stype=SpecialTypeHere();
   const bool bsod=special&&stype=="bsod";
   const bool stopped=special&&stype=="stopped";
+  const bool no_response=special&&stype=="not_responding";
   const bool winver=special&&stype=="winver";
-  const bool generic=!special||stopped;
+  const bool generic=!special||stopped||no_response;
   const bool font_allowed=!special||bsod;
   const bool custom_title=cfg->dialog_title_icon_kind=="custom";
   const bool custom_body=cfg->dialog_body_icon_kind=="custom";
@@ -1075,14 +1318,15 @@ void BuildDialog(Layout& L) {
   }
   if(generic){
     AddField(L,p,kIdEditDialogTitle,kEdit,in,yy,full,S(28),
-             stopped?keys::kSpecialProgram:keys::kWindowDialogTitle); yy+=S(62);
+             (stopped||no_response)?keys::kSpecialProgram:keys::kWindowDialogTitle); yy+=S(62);
     AddField(L,p,kIdEditDialogInstruction,kEdit,in,yy,full,S(28),keys::kWindowDialogInstruction); yy+=S(62);
     AddField(L,p,kIdEditDialogContent,kEdit,in,yy,full,S(64),keys::kWindowDialogContent,1); yy+=S(98);
   }
-  End(top,yy);
+  /*
+   Title/body icon selection belongs to the same card as the dialog fields,
+   matching the Modern layout; a separate card leaves a blank strip between them.
+  */
   if(!special){
-    top=Begin(0);
-    yy=top+S(16);
     AddField(L,p,kIdComboTitleIconKind,kCombo,in,yy,half,S(28),keys::kDialogTitleIcon);
     AddField(L,p,kIdComboBodyIconKind,kCombo,in+half+S(16),yy,half,S(28),keys::kDialogBodyIcon); yy+=S(62);
     if(custom_title||custom_body){
@@ -1096,25 +1340,28 @@ void BuildDialog(Layout& L) {
       }
       yy+=S(62);
     }
-    End(top,yy);
+  }
+  End(top,yy);
+  if(!special){
     top=Begin(keys::kWindowDialogButtons);
     yy=top+S(52);
     AddCtl(L,p,kIdComboDialogButtons,kCombo,in,yy,S(220),S(28));
     yy+=S(62);
     End(top,yy);
   }
-  if(winver||stopped){
+  if(winver||stopped||no_response){
     top=Begin(SpecialTypeLabelKey(stype));
     yy=top+S(52);
     if(winver){
       AddField(L,p,kIdEditSpecialWinverApp,kEdit,in,yy,full,S(28),keys::kSpecialProgram); yy+=S(62);
       AddField(L,p,kIdEditSpecialWinverText,kEdit,in,yy,full,S(28),keys::kSpecialWinverText); yy+=S(62);
     }
-    if(stopped){
-      AddField(L,p,kIdEditSpecialStopIcon,kEdit,in,yy,half-S(90),S(28),keys::kSpecialStopProgramIcon);
-      AddCtl(L,p,kIdBtnBrowseSpecialStopIcon,kButton,in+half-S(84),yy+S(20),S(80),S(28),keys::kButtonPickIcon);
-      AddField(L,p,kIdEditSpecialStopTitleIcon,kEdit,in+half+S(16),yy,half-S(90),S(28),keys::kSpecialStopTitleIcon);
-      AddCtl(L,p,kIdBtnBrowseSpecialStopTitleIcon,kButton,in+full-S(80),yy+S(20),S(80),S(28),keys::kButtonPickIcon);
+    if(stopped||no_response){
+      // Title bar icon on the left, in-window program icon on the right.
+      AddField(L,p,kIdEditSpecialStopTitleIcon,kEdit,in,yy,half-S(90),S(28),keys::kSpecialStopTitleIcon);
+      AddCtl(L,p,kIdBtnBrowseSpecialStopTitleIcon,kButton,in+half-S(84),yy+S(20),S(80),S(28),keys::kButtonPickIcon);
+      AddField(L,p,kIdEditSpecialStopIcon,kEdit,in+half+S(16),yy,half-S(90),S(28),keys::kSpecialStopProgramIcon);
+      AddCtl(L,p,kIdBtnBrowseSpecialStopIcon,kButton,in+full-S(80),yy+S(20),S(80),S(28),keys::kButtonPickIcon);
       yy+=S(62);
       AddField(L,p,kIdComboSpecialStopCount,kCombo,in,yy,S(220),S(28),keys::kSpecialStopOptionCount);
       AddCtl(L,p,kIdBtnSpecialAddOption,kButton,in+half+S(16),yy+S(20),S(120),S(28),keys::kDialogButtonAdd); yy+=S(62);
@@ -1127,13 +1374,17 @@ void BuildDialog(Layout& L) {
         AddLiteralField(L,p,kIdEditSpecialStopOption1+i,kEdit,x,oy,half,S(28),label);
       }
       yy+=((count+1)/2)*S(62);
-      AddField(L,p,kIdEditSpecialStopDetail,kEdit,in,yy,full,S(28),keys::kSpecialStopDetail); yy+=S(62);
+      AddCtl(L,p,kIdToggleSpecialShowDetails,kToggle,in,yy,full,S(26),
+             keys::kSpecialShowDetails); yy+=S(42);
+      if(cfg->special_show_details){
+        AddField(L,p,kIdEditSpecialStopDetail,kEdit,in,yy,full,S(28),keys::kSpecialStopDetail); yy+=S(62);
+      }
     }
     End(top,yy);
   }
   if(font_allowed){
-    top=Begin(0);
-    yy=top+S(16);
+    top=Begin(keys::kDialogFontFace);
+    yy=top+S(52);
     const Action font_actions[2]={
       {kIdBtnPickFont,keys::kDialogFontPick,false},
       {kIdBtnResetFont,keys::kDialogFontReset,false}};
@@ -1162,7 +1413,7 @@ void BuildDialog(Layout& L) {
   ReserveDialogControls(L,p);
 }
 void BuildToast(Layout& L) {
-  const int p=kPageToast, in=S(24), full=L.content_w-in*2;
+  const int p=kPageToast, hidden=kPageHidden, in=S(24), full=L.content_w-in*2;
   const int half=(full-S(16))/2;
   int y=L.body_y;
   if(!g_toast_capable){
@@ -1177,11 +1428,15 @@ void BuildToast(Layout& L) {
   if(g_toast_capable){
     AddField(L,p,kIdEditToastSource,kEdit,in,yy,full-S(170),S(28),keys::kWindowToastSource);
     AddCtl(L,p,kIdBtnPickApp,kButton,in+full-S(160),yy+S(20),S(160),S(28),keys::kWindowToastPickApp); yy+=S(62);
-    if(!g_self->version().IsAtLeast(10,0)){
-      AddField(L,p,kIdComboToastAppList,kCombo,in,yy,full,S(28),keys::kToastPageAppList); yy+=S(62);
-    }
+    // Same installed-app combo as Modern, on every Toast-capable OS.
+    AddField(L,p,kIdComboToastAppList,kCombo,in,yy,full,S(28),keys::kToastPageAppList); yy+=S(62);
     AddField(L,p,kIdEditToastAumid,kEdit,in,yy,full,S(28),keys::kWindowToastAumid); yy+=S(62);
-    AddField(L,p,kIdEditToastAttribution,kEdit,in,yy,full,S(28),keys::kToastPageAttribution); yy+=S(62);
+    const bool show_attribution=g_self&&g_self->config()->toast.show_attribution;
+    AddCtl(L,p,kIdToggleShowAttribution,kToggle,in,yy,full,S(26),
+           keys::kToastPageShowAttribution); yy+=S(36);
+    AddField(L,show_attribution?p:hidden,kIdEditToastAttribution,kEdit,in,yy,
+             full,S(28),keys::kToastPageAttribution);
+    if(show_attribution)yy+=S(62);
     AddCtl(L,p,kIdBtnClearRegistrations,kButton,in,yy,S(240),S(30),keys::kToastPageUnregister); yy+=S(44);
   }
   AddField(L,p,kIdEditToastTitle,kEdit,in,yy,full,S(28),keys::kWindowToastTitle); yy+=S(62);
@@ -1258,13 +1513,17 @@ void BuildUac(Layout& L) {
   const int p=kPageUac, in=S(24), full=L.content_w-in*2;
   const int y0=L.body_y;
   const bool need_admin=UacNeedsElevation();
-  const int hint_h=need_admin?S(84):0;
+  const int hint_h=need_admin?S(70):0;
   int y=y0+hint_h;
   AddCard(L,p,0,y0,L.content_w,S(450)+hint_h);
   if(need_admin){
-    AddLiteral(L,p,in,y0+S(12),full,S(40),T(keys::kUacPageAdminHint),
+    /*
+     Hint text is a single compact line: keep it close to the action button
+     instead of leaving the tall blank strip a S(40) literal box produced.
+    */
+    AddLiteral(L,p,in,y0+S(12),full,S(24),T(keys::kUacPageAdminHint),
                12,false,true,DT_LEFT|DT_TOP|DT_WORDBREAK);
-    AddCtl(L,p,kIdBtnUacRestartAdmin,kButton,in,y0+S(54),
+    AddCtl(L,p,kIdBtnUacRestartAdmin,kButton,in,y0+S(38),
            S(220),S(30),keys::kWindowRestartElevated);
   }
   AddLiteral(L,p,in,y+S(16),full,S(24),T(keys::kUacTitle),16,true);
@@ -1272,9 +1531,13 @@ void BuildUac(Layout& L) {
   AddField(L,p,kIdEditUacName,kEdit,in,yy,full,S(28),keys::kUacPageDisplayName); yy+=S(62);
   AddField(L,p,kIdEditUacPublisher,kEdit,in,yy,full,S(28),keys::kUacPagePublisher); yy+=S(62);
   AddField(L,p,kIdComboUacSign,kCombo,in,yy,S(220),S(28),keys::kUacPageSign);
-  AddLiteral(L,p,in,yy+S(52),full,S(40),T(keys::kUacPageHint),12,false,true,
+  /*
+   AddField puts its control at yy+S(20)..yy+S(48); leave a small breathing
+   gap before the hint and only a short one before the next labelled field.
+  */
+  AddLiteral(L,p,in,yy+S(56),full,S(36),T(keys::kUacPageHint),12,false,true,
              DT_LEFT|DT_TOP|DT_WORDBREAK);
-  yy+=S(108);
+  yy+=S(102);
   AddField(L,p,kIdEditUacFileName,kEdit,in,yy,full,S(28),keys::kUacPageFileName); yy+=S(62);
   AddField(L,p,kIdEditUacIcon,kEdit,in,yy,full-S(90),S(28),keys::kUacPageIcon);
   AddCtl(L,p,kIdBtnBrowseUacIcon,kButton,in+full-S(80),yy+S(20),S(80),S(28),keys::kButtonPickIcon); yy+=S(62);
@@ -1284,9 +1547,9 @@ void BuildSettings(Layout& L) {
   const int p=kPageSettings, in=S(24), full=L.content_w-in*2;
   const int half=(full-S(16))/2;
   int y=L.body_y;
-  const bool need_admin=UacNeedsElevation();
-  const bool admin_button=!g_classic&&need_admin;
-  const int general_h=S(admin_button?220:180);
+  /* Elevation restart belongs to the UAC page only; keep the general card
+     identical on every line and OS so panel order never differs. */
+  const int general_h=S(180);
   AddCard(L,p,0,y,L.content_w,general_h);
   AddLiteral(L,p,in,y+S(16),full,S(24),T(keys::kSettingsGroupGeneral),16,true);
   int yy=y+S(52);
@@ -1295,9 +1558,7 @@ void BuildSettings(Layout& L) {
            keys::kSettingsCloseAction);
   AddLabel(L,p,in,y+S(106),S(220),S(20),keys::kWindowLanguageTranslator,12,
            false,true,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
-  if(admin_button)
-    AddCtl(L,p,kIdBtnElevate,kButton,in,y+S(140),S(200),S(30),keys::kWindowRestartElevated);
-  AddCtl(L,p,kIdToggleConfirmExit,kToggle,in,y+S(admin_button?176:132),
+  AddCtl(L,p,kIdToggleConfirmExit,kToggle,in,y+S(132),
          full,S(26),keys::kSettingsConfirmExit);
   y+=general_h+S(20);
   const bool custom_names=g_self&&g_self->config()->custom_file_name;
@@ -1307,10 +1568,6 @@ void BuildSettings(Layout& L) {
   fy+=S(62);
   AddCtl(L,p,kIdToggleSort,kToggle,in,fy,full,S(26),keys::kSettingsSort);
   fy+=S(36);
-  const Action file_actions[2]={
-    {kIdBtnOpenFolder,keys::kWindowOpenFolder,false},
-    {kIdBtnSave,keys::kButtonSave,true}};
-  fy+=AddActionRow(L,p,in,fy,full,file_actions,2)+S(6);
   AddCtl(L,p,kIdToggleCustomFileName,kToggle,in,fy,full,S(26),keys::kSettingsCustomFileName);
   fy+=S(36);
   if(custom_names){
@@ -1326,6 +1583,10 @@ void BuildSettings(Layout& L) {
     AddField(L,p,kIdEditFileNameUnfocused,kEdit,in+2*(third+S(16)),fy,third,S(28),keys::kSettingsFileNameUnfocused);
     fy+=S(62);
   }
+  const Action file_actions[2]={
+    {kIdBtnOpenFolder,keys::kWindowOpenFolder,false},
+    {kIdBtnSave,keys::kButtonSave,true}};
+  fy+=AddActionRow(L,p,in,fy,full,file_actions,2)+S(6);
   const int files_h=fy-y+S(16);
   AddCard(L,p,0,y,L.content_w,files_h);
   AddLiteral(L,p,in,y+S(16),full,S(24),T(keys::kSettingsGroupFiles),16,true);
@@ -1374,22 +1635,36 @@ void BuildSettings(Layout& L) {
            false,true);
   AddCard(L,p,0,y,L.content_w,S(52)+adv_actions_h+S(96));
 }
-int AboutContentHeight(){
+/*
+ Credit rows on the about page follow the content width just like the card
+ columns: >= 2 per row on compact windows, up to 4 on wide ones. Keep a column
+ wide enough for an avatar, a name and the link row.
+*/
+int AboutCreditColumns(int content_w) {
+  const int gap = S(24);
+  const int min_w = S(230);
+  int n = (content_w - S(80) + gap) / (min_w + gap);
+  if (n < 2) n = 2;
+  if (n > 4) n = 4;
+  return n;
+}
+int AboutContentHeight(int content_w) {
   int h=S(240)+S(24);
+  const int columns=AboutCreditColumns(content_w);
   const std::vector<CreditEntry>* lists[4]={&g_authors,&g_trailblazers,
                                             &g_thanks,&g_contributors};
     for(int gi=0;gi<4;++gi){
       const std::vector<CreditEntry>& list=*lists[gi];
       if(list.empty())continue;
       h+=S(32);
-      const int rows=(static_cast<int>(list.size())+1)/2;
+      const int rows=(static_cast<int>(list.size())+columns-1)/columns;
       for(int r=0;r<rows;++r)h+=S(80);
       h+=S(12);
     }
   return h;
 }
 void BuildAbout(Layout& L) {
-  const int need=AboutContentHeight();
+  const int need=AboutContentHeight(L.content_w);
   const int h=L.content_h>need?L.content_h:need;
   AddCard(L,kPageAbout,0,L.body_y,L.content_w,h);
 }
@@ -1404,11 +1679,20 @@ void BuildLayout(int cw,int ch) {
   L.cw=cw; L.ch=ch;
   L.cards.clear(); L.labels.clear(); L.controls.clear();
   L.glyphs.clear(); L.nav.clear();
-  const int nav_w=S(g_classic?160:kNavBase), status_area=StatusArea();
+  const int nav_w=NavWidth(cw), status_area=StatusArea();
   L.content_x=nav_w+S(kPad); L.content_y=S(24);
-  L.content_w=cw-L.content_x-S(kPad)-
+  const int orig_content_x=L.content_x;
+  const int full_w=cw-L.content_x-S(kPad)-
       (g_native_controls?::GetSystemMetrics(SM_CXVSCROLL):0);
-  if(L.content_w<S(420)) L.content_w=S(420);
+  const int gap=S(16);
+  int cols=1, build_w=full_w<S(420)?S(420):full_w;
+  if(g_page!=kPageAbout){
+    for(int n=3;n>=2;--n){
+      const int w=(full_w-(n-1)*gap)/n;
+      if(w>=S(560)){cols=n;build_w=w;break;}
+    }
+  }
+  L.content_w=build_w;
   L.content_h=ch-L.content_y-status_area;
   if(L.content_h<S(200)) L.content_h=S(200);
   L.body_y=(g_page==kPageAbout)?0:S(72);
@@ -1418,7 +1702,9 @@ void BuildLayout(int cw,int ch) {
   defs.push_back(D{kPageDialog,keys::kWindowNavDialog,kIconDialog});
   if(g_toast_capable)
     defs.push_back(D{kPageToast,keys::kWindowNavToast,kIconToast});
-  defs.push_back(D{kPageBalloon,keys::kBalloonPageTitle,kIconBalloon});
+  // Balloon notifications need the Win2000 shell; never offer them on Win95-ME/NT4.
+  if(!g_reliveex_line)
+    defs.push_back(D{kPageBalloon,keys::kBalloonPageTitle,kIconBalloon});
   defs.push_back(D{kPageCapture,keys::kWindowNavCapture,kIconCapture});
   if(!g_classic)
     defs.push_back(D{kPageUac,keys::kWindowNavUac,kIconShield});
@@ -1465,6 +1751,10 @@ void BuildLayout(int cw,int ch) {
   L.virtual_h=max_h+S(24);
   if(g_page==kPageAbout&&L.virtual_h<L.content_h)L.virtual_h=L.content_h;
   MirrorLayout(L);
+  if(cols>1){
+    L.content_x=g_rtl?cw-orig_content_x-full_w:orig_content_x;
+    ReflowColumns(L,full_w,build_w,cols,gap);
+  }
 }
 
 HWND Ctl(int id){std::map<int,HWND>::const_iterator it=g_controls.find(id);return it==g_controls.end()?0:it->second;}
@@ -1478,8 +1768,12 @@ void ApplyControlLabels(){
     if(!c.key||(c.kind!=kButton&&c.kind!=kToggle))continue;
     HWND h=Ctl(c.id); if(!h)continue;
     if(c.kind==kToggle&&c.flags>=100){
-      const wchar_t* mod=c.flags==100?L"Ctrl":(c.flags==101?L"Alt":
-                          (c.flags==102?L"Shift":L"Win"));
+      /*
+       Match the config/log hotkey notation (ALT+PRINTSCREEN): modifier
+       captions use the same upper case as the key list and the status log.
+      */
+      const wchar_t* mod=c.flags==100?L"CTRL":(c.flags==101?L"ALT":
+                          (c.flags==102?L"SHIFT":L"WIN"));
       ::SetWindowTextW(h,mod);
     } else ::SetWindowTextW(h,W(T(c.key)));
   }
@@ -1678,9 +1972,157 @@ std::wstring AppIconPath(std::wstring text){
   return ::GetFileAttributesW(text.c_str())==INVALID_FILE_ATTRIBUTES
       ?std::wstring():text;
 }
-struct AppEntry{std::wstring name;std::wstring icon;};
+struct AppEntry{std::wstring name;std::wstring icon;std::wstring aumid;};
+
+/* Package APIs are Win8+; resolve them at runtime so the Win2000/Relive
+   build keeps its old import table. */
+struct PackageInfoReference{void* reserved;};
+typedef LONG(WINAPI* FnOpenPackageInfo)(const wchar_t*,unsigned int,
+                                       PackageInfoReference**);
+typedef LONG(WINAPI* FnClosePackageInfo)(PackageInfoReference*);
+typedef LONG(WINAPI* FnPackageApplicationIds)(PackageInfoReference*,
+                                             unsigned int*,unsigned char*,
+                                             unsigned int*);
+
+std::string ReadSmallFile(const std::wstring& path,std::size_t limit){
+  HANDLE f=::CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,0,
+                          OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0);
+  if(f==INVALID_HANDLE_VALUE)return std::string();
+  std::vector<char> data(limit+1,0);
+  DWORD read=0;
+  ::ReadFile(f,&data[0],static_cast<DWORD>(limit),&read,0);
+  ::CloseHandle(f);
+  return std::string(data.data(),read);
+}
+
+std::wstring ManifestTag(const std::string& xml,const char* tag){
+  const std::string open=std::string("<")+tag+">";
+  const std::string close=std::string("</")+tag+">";
+  const std::size_t a=xml.find(open);
+  if(a==std::string::npos)return std::wstring();
+  const std::size_t b=xml.find(close,a+open.size());
+  if(b==std::string::npos)return std::wstring();
+  const std::string value=xml.substr(a+open.size(),b-a-open.size());
+  std::wstring wide=Utf8ToWide(value);
+  for(std::size_t i=0;i<wide.size();++i)if(wide[i]==L'/')wide[i]=L'\\';
+  while(!wide.empty()&&wide[0]==L'\\')wide.erase(wide.begin());
+  return wide;
+}
+
+// MSIX logos are logical URIs; Windows may ship only a qualified variant.
+std::wstring ResolvePackagedLogo(const std::wstring& root){
+  const std::string xml=ReadSmallFile(root+L"\\AppxManifest.xml",131072);
+  const std::wstring relative=ManifestTag(xml,"Logo");
+  if(relative.empty())return std::wstring();
+  const std::wstring path=root+(root.back()==L'\\'?L"":L"\\")+relative;
+  if(::GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return path;
+  const std::size_t dot=path.rfind(L'.');
+  if(dot==std::wstring::npos)return std::wstring();
+  static const wchar_t* const qualifiers[]={
+    L".scale-200",L".scale-100",L".scale-150",L".targetsize-256",
+    L".targetsize-48",L".scale-400"};
+  for(std::size_t i=0;i<sizeof(qualifiers)/sizeof(qualifiers[0]);++i){
+    const std::wstring candidate=path.substr(0,dot)+qualifiers[i]+
+                                 path.substr(dot);
+    if(::GetFileAttributesW(candidate.c_str())!=INVALID_FILE_ATTRIBUTES)
+      return candidate;
+  }
+  return std::wstring();
+}
+
+std::wstring PackageFamilyName(const std::wstring& full){
+  const std::size_t first=full.find(L'_'),last=full.rfind(L'_');
+  if(first==std::wstring::npos||last==std::wstring::npos||last<=first)
+    return std::wstring();
+  return full.substr(0,first)+L"_"+full.substr(last+1);
+}
+
+std::wstring FirstPackagedAumid(const wchar_t* full){
+  HMODULE kernel=::GetModuleHandleW(L"kernel32.dll");
+  if(!kernel)return std::wstring();
+  FnOpenPackageInfo open=reinterpret_cast<FnOpenPackageInfo>(
+      ::GetProcAddress(kernel,"OpenPackageInfoByFullName"));
+  FnClosePackageInfo close=reinterpret_cast<FnClosePackageInfo>(
+      ::GetProcAddress(kernel,"ClosePackageInfo"));
+  FnPackageApplicationIds ids=reinterpret_cast<FnPackageApplicationIds>(
+      ::GetProcAddress(kernel,"GetPackageApplicationIds"));
+  PackageInfoReference* ref=0;
+  if(!open||!ids||open(full,0,&ref)!=0||!ref)return std::wstring();
+  unsigned int length=0,count=0;
+  LONG result=ids(ref,&length,0,&count);
+  std::wstring first;
+  if((result==122||result==0)&&length>0&&count>0){
+    std::vector<unsigned char> buffer(length+8,0);
+    unsigned int used=length,written=0;
+    if(ids(ref,&used,&buffer[0],&written)==0&&written>0){
+      /* The buffer starts with one pointer-sized slot per id, then the
+         null-terminated ids themselves. */
+      const std::size_t offset=static_cast<std::size_t>(written)*
+                               sizeof(void*);
+      if(offset<buffer.size()){
+        const wchar_t* p=reinterpret_cast<const wchar_t*>(&buffer[offset]);
+        const wchar_t* end=reinterpret_cast<const wchar_t*>(
+            &buffer[0]+buffer.size()-sizeof(wchar_t));
+        if(p<end&&*p){
+          std::size_t n=0;
+          while(p+n<end&&p[n]!=L'\0')++n;
+          if(p+n<end)first.assign(p,n);
+        }
+      }
+    }
+  }
+  if(close)close(ref);
+  if(!first.empty())return first;
+  const std::wstring family=PackageFamilyName(full);
+  return family.empty()?std::wstring():family+L"!App";
+}
+
+std::vector<AppEntry> EnumeratePackagedApps(){
+  std::vector<AppEntry> list;
+  if(!g_self||!g_self->version().IsAtLeast(6,2))return list;
+  HMODULE kernel=::GetModuleHandleW(L"kernel32.dll");
+  if(!kernel||!::GetProcAddress(kernel,"GetPackageApplicationIds"))return list;
+  HKEY parent=0;
+  const wchar_t* repo=L"Software\\Classes\\Local Settings\\Software\\"
+      L"Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
+  if(::RegOpenKeyExW(HKEY_CURRENT_USER,repo,0,KEY_READ,&parent)!=ERROR_SUCCESS)
+    return list;
+  wchar_t full[512]={0};
+  for(DWORD i=0;;++i){
+    DWORD length=512;
+    if(::RegEnumKeyExW(parent,i,full,&length,0,0,0,0)!=ERROR_SUCCESS)break;
+    HKEY key=0;
+    if(::RegOpenKeyExW(parent,full,0,KEY_READ,&key)!=ERROR_SUCCESS)continue;
+    HKEY app=0;
+    const bool has_app=::RegOpenKeyExW(key,L"App",0,KEY_READ,&app)==ERROR_SUCCESS;
+    if(app)::RegCloseKey(app);
+    if(has_app){
+      AppEntry e;
+      e.name=RegTextValue(key,L"DisplayName");
+      if(e.name.empty()||e.name.find(L"ms-resource")!=std::wstring::npos){
+        const std::wstring package=full;
+        e.name=package.substr(0,package.find(L'_'));
+      }
+      const std::wstring root=RegTextValue(key,L"PackageRootFolder");
+      if(!root.empty())e.icon=ResolvePackagedLogo(root);
+      e.aumid=FirstPackagedAumid(full);
+      if(!e.name.empty())list.push_back(e);
+    }
+    ::RegCloseKey(key);
+  }
+  ::RegCloseKey(parent);
+  return list;
+}
+
+void AppendPackagedApps(std::vector<AppEntry>* list){
+  /* The package repository does not change while the window is open; cache it
+     so combo refills stay instant, the same way Modern caches InstalledApps. */
+  static const std::vector<AppEntry> cached=EnumeratePackagedApps();
+  list->insert(list->end(),cached.begin(),cached.end());
+}
+
 void LoadInstalledApps(){
-  g_app_list_names.clear(); g_app_list_icons.clear();
+  g_app_list_names.clear(); g_app_list_icons.clear(); g_app_list_aumids.clear();
   std::vector<AppEntry> list;
   const struct{HKEY root;const wchar_t* path;}roots[]={
     {HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
@@ -1711,6 +2153,7 @@ void LoadInstalledApps(){
     }
     ::RegCloseKey(parent);
   }
+  AppendPackagedApps(&list);
   std::stable_sort(list.begin(),list.end(),[](const AppEntry& a,const AppEntry& b){
     return LocaleCompare(a.name,b.name)<0;});
   for(std::size_t i=0;i<list.size();++i){
@@ -1718,32 +2161,51 @@ void LoadInstalledApps(){
        LocaleCompare(g_app_list_names.back(),list[i].name)==0){
       if(g_app_list_icons.back().empty()&&!list[i].icon.empty())
         g_app_list_icons.back()=list[i].icon;
+      if(g_app_list_aumids.back().empty()&&!list[i].aumid.empty())
+        g_app_list_aumids.back()=list[i].aumid;
       continue;
     }
     g_app_list_names.push_back(list[i].name);
     g_app_list_icons.push_back(list[i].icon);
+    g_app_list_aumids.push_back(list[i].aumid);
   }
 }
 
-void ApplyToastAppListChoice(){
-  HWND combo=Ctl(kIdComboToastAppList); if(!combo)return;
+/* Match Modern: a packaged app keeps its real FamilyName!App identity, a
+   desktop app gets a CrazyErrorAsseter.* id and needs a registration; the
+   icon goes to the app icon field only, never to a custom toast image. */
+bool ApplyToastAppListChoice(){
+  HWND combo=Ctl(kIdComboToastAppList); if(!combo)return false;
   const int sel=static_cast<int>(::SendMessageW(combo,CB_GETCURSEL,0,0));
-  if(sel<=0||sel>static_cast<int>(g_app_list_names.size()))return;
-  const std::wstring& name=g_app_list_names[static_cast<std::size_t>(sel-1)];
-  const std::wstring& icon=g_app_list_icons[static_cast<std::size_t>(sel-1)];
+  const std::size_t index=static_cast<std::size_t>(sel-1);
+  if(sel<=0||index>=g_app_list_names.size())return false;
+  const std::wstring& name=g_app_list_names[index];
+  const std::wstring& icon=g_app_list_icons[index];
+  const std::wstring& packaged=index<g_app_list_aumids.size()
+      ?g_app_list_aumids[index]:std::wstring();
   SetTextOf(kIdEditToastSource,name);
-  std::wstring aumid=L"CrazyErrorAsseter.";
-  for(std::size_t i=0;i<name.size();++i){
-    const wchar_t ch=name[i];
-    if(std::iswalnum(ch)||ch==L'_'||ch==L'.'||ch==L'-')aumid+=ch;
-    else if(ch<=L' '&&aumid[aumid.size()-1]!=L'_')aumid+=L'_';
+  std::wstring aumid;
+  if(!packaged.empty()){
+    aumid=Utf8ToWide(ClampAumid(WideToUtf8(packaged)));
+  }else{
+    aumid=L"CrazyErrorAsseter.";
+    for(std::size_t i=0;i<name.size();++i){
+      const wchar_t ch=name[i];
+      if(std::iswalnum(ch)||ch==L'_'||ch==L'.'||ch==L'-')aumid+=ch;
+      else if(ch<=L' '&&aumid[aumid.size()-1]!=L'_')aumid+=L'_';
+    }
+    if(aumid==L"CrazyErrorAsseter.")aumid+=L"App";
   }
-  if(aumid==L"CrazyErrorAsseter.")aumid+=L"App";
   SetTextOf(kIdEditToastAumid,aumid);
-  if(!icon.empty()){
-    SetTextOf(kIdEditToastIcon,icon);
-    SetTextOf(kIdEditToastImage1,icon);
+  AppConfig* c=g_self?g_self->config():0;
+  if(c)c->toast.app_path=WideToUtf8(icon);
+  if(!icon.empty())SetTextOf(kIdEditToastIcon,icon);
+  if(g_icon_placeholder){
+    HWND h=Ctl(kIdEditToastIcon);
+    if(h)::SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(g_fonts.ui),TRUE);
+    g_icon_placeholder=false;
   }
+  return packaged.empty();
 }
 
 void FillCombos(){
@@ -1810,6 +2272,7 @@ void FillCombos(){
   Reset(kIdComboUacSign);
   AddItem(kIdComboUacSign,T(keys::kUacPageUnsigned));
   AddItem(kIdComboUacSign,T(keys::kUacPageSigned));
+  AddItem(kIdComboUacSign,T(keys::kUacPageBlocked));
   g_hotkey_keys.clear();
   const char* const fixed[]={"PRINTSCREEN","ESC","SPACE","TAB","ENTER","BACKSPACE"};
   for(int i=0;i<6;++i)g_hotkey_keys.push_back(fixed[i]);
@@ -1843,6 +2306,7 @@ std::string DefaultEditText(int id){
     case kIdEditFileNameUnfocused:return d.file_name_unfocused;
     case kIdEditSpecialBsodColorValue:return d.special_bsod_custom_color;
     case kIdEditSpecialBsodText:return DefaultBsodText();
+    case kIdEditSpecialStopTitleIcon:return DefaultSpecialTitleIcon();
     default:return std::string();
   }
 }
@@ -1966,6 +2430,8 @@ void SyncControls(){
   SetChecked(kIdToggleSeparate,c.desktop_taskbar_separate);
   SetChecked(kIdToggleDesktopTextShadow,c.desktop_text_shadow);
   SetChecked(kIdToggleNotifyCapture,c.notify_on_capture);
+  SetChecked(kIdToggleKeepCeaVisible,c.keep_cea_visible);
+  SetChecked(kIdToggleShowAttribution,c.toast.show_attribution);
   SetChecked(kIdToggleSort,c.sort_by_source);
   SetChecked(kIdToggleCustomFileName,c.custom_file_name);
   SetTextOf(kIdEditFileNamePattern,Utf8ToWide(c.file_name_pattern));
@@ -2029,7 +2495,7 @@ void SyncControls(){
   SetTextOf(kIdEditUacPublisher,Utf8ToWide(c.uac_publisher));
   SetTextOf(kIdEditUacIcon,Utf8ToWide(MakeIconSpec(c.uac_icon,c.uac_icon_index)));
   SetTextOf(kIdEditUacFileName,Utf8ToWide(c.uac_file_name));
-  SetSel(kIdComboUacSign,c.uac_signed?1:0);
+  SetSel(kIdComboUacSign,c.uac_blocked_prompt?2:(c.uac_signed?1:0));
   SetChecked(kIdToggleShotCursor,o.capture_cursor);
   SetChecked(kIdToggleShotClipboard,o.save_to_clipboard);
   std::string upper=c.hotkey;
@@ -2048,24 +2514,31 @@ void SyncControls(){
   SetSel(kIdComboSpecialBsodColor,SpecialColorIndex(c.special_bsod_color));
   SetTextOf(kIdEditSpecialBsodColorValue,Utf8ToWide(c.special_bsod_custom_color));
   SetTextOf(kIdEditSpecialStopIcon,Utf8ToWide(MakeIconSpec(c.special_stop_icon,c.special_stop_icon_index)));
-  SetTextOf(kIdEditSpecialStopTitleIcon,Utf8ToWide(MakeIconSpec(c.special_stop_title_icon,c.special_stop_title_icon_index)));
+  // Both stopped templates show the WerFault default when no icon is chosen.
+  SetTextOf(kIdEditSpecialStopTitleIcon,Utf8ToWide(c.special_stop_title_icon.empty()
+      ?DefaultSpecialTitleIcon():MakeIconSpec(c.special_stop_title_icon,c.special_stop_title_icon_index)));
   int oc=c.special_stop_option_count-1;
   if(oc<0||oc>4)oc=2;
   SetSel(kIdComboSpecialStopCount,oc);
   const std::vector<std::string> opts=SplitSpecialOptions(c.special_stop_options);
   for(int i=0;i<5;++i)SetTextOf(kIdEditSpecialStopOption1+i,Utf8ToWide(opts[i]));
   SetTextOf(kIdEditSpecialStopDetail,Utf8ToWide(c.special_stop_detail));
+  SetChecked(kIdToggleSpecialShowDetails,c.special_show_details);
   ApplyDefaultFonts();
 }
 void ReadControls(AppConfig* c){
   c->output_dir=TextOf(kIdEditOutputDir);
   c->desktop_icons_delay_ms=g_delay_placeholder?0:ParseInt(TextOf(kIdEditDelay),0);
   c->capture_target=SelOf(kIdComboTarget)==1?"desktop_icons":"window";
-  c->capture_method=SelOf(kIdComboMethod)==1?"focus":"overlay";
+  c->capture_method=g_reliveex_line?"focus":
+      (SelOf(kIdComboMethod)==1?"focus":"overlay");
   c->desktop_taskbar_separate=Checked(kIdToggleSeparate);
   if(Ctl(kIdToggleDesktopTextShadow))
     c->desktop_text_shadow=Checked(kIdToggleDesktopTextShadow);
   c->notify_on_capture=Checked(kIdToggleNotifyCapture);
+  c->keep_cea_visible=Checked(kIdToggleKeepCeaVisible);
+  if(Ctl(kIdToggleShowAttribution))
+    c->toast.show_attribution=Checked(kIdToggleShowAttribution);
   c->sort_by_source=Checked(kIdToggleSort);
   c->custom_file_name=Checked(kIdToggleCustomFileName);
   if(Ctl(kIdEditFileNamePattern)){
@@ -2120,7 +2593,8 @@ void ReadControls(AppConfig* c){
   if(k2>=0&&k2<static_cast<int>(kinds.size()))c->toast.image2.kind=kinds[k2];
   if(!g_icon_placeholder)c->toast.app_icon=TextOf(kIdEditToastIcon);
   if(Ctl(kIdEditToastBgColor))c->toast.background_color=TextOf(kIdEditToastBgColor);
-  c->toast.attribution=TextOf(kIdEditToastAttribution);
+  if(Ctl(kIdEditToastAttribution))
+    c->toast.attribution=TextOf(kIdEditToastAttribution);
   const int li=SelOf(kIdComboLanguage);
   if(li>=0&&li<static_cast<int>(g_language_codes.size())&&!g_language_codes[li].empty())
     c->language=g_language_codes[li];
@@ -2163,7 +2637,9 @@ void ReadControls(AppConfig* c){
   {std::string p;int ix;ParseIconSpec(TextOf(kIdEditUacIcon),&p,&ix);
    c->uac_icon=p; c->uac_icon_index=ix;}
   c->uac_file_name=TextOf(kIdEditUacFileName);
-  c->uac_signed=SelOf(kIdComboUacSign)==1;
+  const int uac_sign=SelOf(kIdComboUacSign);
+  c->uac_signed=(uac_sign==1);
+  c->uac_blocked_prompt=(uac_sign==2);
   o.capture_cursor=Checked(kIdToggleShotCursor);
   o.save_to_clipboard=Checked(kIdToggleShotClipboard);
   c->special_winver_app=TextOf(kIdEditSpecialWinverApp);
@@ -2177,7 +2653,12 @@ void ReadControls(AppConfig* c){
   {std::string p;int ix;ParseIconSpec(TextOf(kIdEditSpecialStopIcon),&p,&ix);
    c->special_stop_icon=p; c->special_stop_icon_index=ix;}
   {std::string p;int ix;ParseIconSpec(TextOf(kIdEditSpecialStopTitleIcon),&p,&ix);
-   c->special_stop_title_icon=p; c->special_stop_title_icon_index=ix;}
+   // The displayed WerFault default is a hint, not a user setting.
+   if(p==DefaultSpecialTitleIcon()&&ix==0){
+     c->special_stop_title_icon.clear(); c->special_stop_title_icon_index=0;
+   }else{
+     c->special_stop_title_icon=p; c->special_stop_title_icon_index=ix;
+   }}
   const int oc=SelOf(kIdComboSpecialStopCount);
   if(oc>=0&&oc<5)c->special_stop_option_count=oc+1;
   c->special_stop_options.clear();
@@ -2185,7 +2666,10 @@ void ReadControls(AppConfig* c){
     if(i)c->special_stop_options+="|";
     c->special_stop_options+=TextOf(kIdEditSpecialStopOption1+i);
   }
-  c->special_stop_detail=TextOf(kIdEditSpecialStopDetail);
+  // Hiding the details field must not erase the text the user typed earlier.
+  if(Ctl(kIdEditSpecialStopDetail))
+    c->special_stop_detail=TextOf(kIdEditSpecialStopDetail);
+  c->special_show_details=Checked(kIdToggleSpecialShowDetails);
 }
 
 void ApplyHotkey(){
@@ -2307,7 +2791,7 @@ void TemplateAction(const char* kind,bool exporting){
     const std::string out=ExportTemplateAs(*c,kind,format);
     if(!WriteTextFile(WideToUtf8(path),out,&err))
       g_self->SetStatus(g_self->locale()->Get(keys::kLogErrorGeneric));
-    else g_self->SetStatus(g_self->locale()->Get(keys::kLogTemplateExported)+" "+WideToUtf8(path));
+    else g_self->SetStatus(g_self->locale()->Format(keys::kLogTemplateExported,WideToUtf8(path)));
     return;
   }
   const std::wstring filter=std::wstring(L"Templates")+L'\0'+
@@ -2580,7 +3064,6 @@ void HandleButton(int id){
     case kIdBtnOpenFolder:{const std::string d=TextOf(kIdEditOutputDir);
       ::ShellExecuteW(g_hwnd,L"open",Utf8ToWide(d.empty()?std::string("."):d).c_str(),0,0,SW_SHOWNORMAL);break;}
     case kIdBtnSave: SaveSettings(); break;
-    case kIdBtnElevate: sink->OnRestartElevated(); break;
     case kIdBtnPrepareLocale:{
       const std::string code=PickLocaleExportCode();
       if(code.empty())break;
@@ -2603,6 +3086,7 @@ void HandleButton(int id){
       ::KillTimer(g_hwnd,kNameHintTimer);
       FillCombos(); SyncControls(); ApplyControlLabels(); ApplyHotkey();
       RebuildCurrent();
+      ApplyWindowGeometry();
       sink->OnConfigEdited();
       g_self->SetStatus(g_self->locale()->Get(keys::kLogSettingsReset));
       break;}
@@ -2691,7 +3175,7 @@ void DrawButtonItem(DRAWITEMSTRUCT* item){
   if(spec&&spec->key){
     if(spec->kind==kToggle&&spec->flags>=100){
       const int f=spec->flags;
-      label=f==100?L"Ctrl":(f==101?L"Alt":(f==102?L"Shift":L"Win"));
+      label=f==100?L"CTRL":(f==101?L"ALT":(f==102?L"SHIFT":L"WIN"));
     } else label=T(spec->key);
   }
   if(spec&&spec->kind==kToggle){
@@ -2890,6 +3374,12 @@ void Paint(HDC target,int cw,int ch){
       ?RECT{L.content_x+L.content_w+S(kPad)/2,0,cw,ch-StatusHeight()}
       :RECT{0,0,L.content_x-S(kPad)/2,ch-StatusHeight()};
   FillRect2(dc,nav_rect,t.nav);
+  if(g_nav_hot||g_nav_dragging){
+    RECT edge=g_rtl
+        ?RECT{nav_rect.left,nav_rect.top,nav_rect.left+S(3),nav_rect.bottom}
+        :RECT{nav_rect.right-S(3),nav_rect.top,nav_rect.right,nav_rect.bottom};
+    FillRect2(dc,edge,t.accent);
+  }
   if(g_classic)::DrawEdge(dc,&nav_rect,EDGE_ETCHED,g_rtl?BF_LEFT:BF_RIGHT);
   for(std::size_t i=0;i<L.nav.size();++i){
     const NavSpec& n=L.nav[i];
@@ -2974,7 +3464,8 @@ void Paint(HDC target,int cw,int ch){
     const std::string configured=g_self->config()->language;
     const std::string lang=configured=="auto"?SystemLanguageCode():configured;
     const int col_gap=S(24);
-    const int col_w=(L.content_w-S(80)-col_gap)/2;
+    const int columns=AboutCreditColumns(L.content_w);
+    const int col_w=(L.content_w-S(80)-col_gap*(columns-1))/columns;
     const int text_off=S(44);
     for(int gi=0;gi<4;++gi){
       const std::vector<CreditEntry>& list=*lists[gi];
@@ -2982,10 +3473,10 @@ void Paint(HDC target,int cw,int ch){
       RECT h={ox+S(40),y,ox+L.content_w-S(40),y+S(26)};
       DrawTxt(dc,T(headers[gi]),h,t.text,g_fonts.bold,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
       y+=S(32);
-      const int rows=(static_cast<int>(list.size())+1)/2;
+      const int rows=(static_cast<int>(list.size())+columns-1)/columns;
       for(int r=0;r<rows;++r){
-        for(int c=0;c<2;++c){
-          const std::size_t e=static_cast<std::size_t>(r*2+c);
+        for(int c=0;c<columns;++c){
+          const std::size_t e=static_cast<std::size_t>(r*columns+c);
           if(e>=list.size())break;
           const CreditEntry& en=list[e];
           const int x0=g_rtl
@@ -2998,13 +3489,26 @@ void Paint(HDC target,int cw,int ch){
           const int ay=y+(S(80)-S(34))/2;
           if(!avatar_id||!DrawRgba(dc,avatar_x,ay,S(34),avatar_id,true))
             DrawGlyph(dc,avatar_x,ay,S(34),kIconAbout,t.accent);
-          RECT un={text_left,y,text_right,y+S(22)};
+          /*
+           A name row without "content" in the YAML has no description line.
+           Collapse it to name + links and center those two lines on the avatar
+           so both variants line up with the same image.
+          */
+          const std::wstring description=Utf8ToWide(CreditDisplayContent(en,lang));
+          const bool has_description=!description.empty();
+          const int name_h=S(22), desc_h=S(22), link_h=S(20);
+          const int block_h=name_h+link_h+(has_description?desc_h:0);
+          const int by=y+(S(80)-block_h)/2;
+          RECT un={text_left,by,text_right,by+name_h};
           DrawMarqueeText(dc,un,Utf8ToWide(CreditDisplayName(en,lang)),t.text,
                   g_fonts.bold,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
-          RECT desc={text_left,y+S(24),text_right,y+S(46)};
-          DrawMarqueeText(dc,desc,Utf8ToWide(CreditDisplayContent(en,lang)),t.muted,
-                  g_fonts.small,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
-          int lx=g_rtl?text_right:text_left; const int ly=y+S(46);
+          if(has_description){
+            RECT desc={text_left,by+name_h,text_right,by+name_h+desc_h};
+            DrawMarqueeText(dc,desc,description,t.muted,
+                    g_fonts.small,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
+          }
+          int lx=g_rtl?text_right:text_left;
+          const int ly=by+name_h+(has_description?desc_h:0);
           const int link_gap=S(6), sep_w=S(8);
           for(std::size_t k=0;k<en.url_names.size()&&k<en.url_links.size();++k){
             if(k>0){
@@ -3139,15 +3643,28 @@ void ShowTrayMenu(){
 }
 void ApplyUacSignState(const AppConfig* cfg){
   if(!cfg)return;
-  const bool sign=cfg->uac_signed;
-  const int signed_ids[]={kIdEditUacName,kIdEditUacPublisher,
+  /*
+   Without elevation the UAC sample cannot be produced: keep the restart
+   button active but disable every option, matching the WinUI front end.
+  */
+  const bool admin=!UacNeedsElevation();
+  const bool sign=cfg->uac_signed&&!cfg->uac_blocked_prompt;
+  /* The blocked refusal only paints the file name, so every other custom
+     field stays grey there; the signed variant is the only one that shows
+     display name, publisher and icon. */
+  const int custom_ids[]={kIdEditUacName,kIdEditUacPublisher,
                           kIdEditUacIcon,kIdBtnBrowseUacIcon};
-  for(std::size_t i=0;i<sizeof(signed_ids)/sizeof(signed_ids[0]);++i){
-    HWND h=Ctl(signed_ids[i]);
-    if(h)::EnableWindow(h,sign);
+  for(std::size_t i=0;i<sizeof(custom_ids)/sizeof(custom_ids[0]);++i){
+    HWND h=Ctl(custom_ids[i]);
+    if(h)::EnableWindow(h,admin&&sign);
   }
   HWND file=Ctl(kIdEditUacFileName);
-  if(file)::EnableWindow(file,!sign);
+  if(file)::EnableWindow(file,admin&&!sign);
+  const int gated_ids[]={kIdComboUacSign,kIdBtnGenerateUac};
+  for(std::size_t i=0;i<sizeof(gated_ids)/sizeof(gated_ids[0]);++i){
+    HWND h=Ctl(gated_ids[i]);
+    if(h)::EnableWindow(h,admin);
+  }
 }
 void SetEnabled(int id,bool on){
   HWND h=Ctl(id); if(h)::EnableWindow(h,on);
@@ -3163,7 +3680,13 @@ void ApplyDynamicControlState(const AppConfig* cfg){
   const bool custom_balloon=cfg->balloon_icon_kind=="custom";
   SetEnabled(kIdEditBalloonIcon,custom_balloon);
   SetEnabled(kIdBtnBrowseBalloonIcon,custom_balloon);
-  const bool stopped=cfg->dialog_mode=="special"&&cfg->special_type=="stopped";
+  const bool stopped=cfg->dialog_mode=="special"&&
+      (cfg->special_type=="stopped"||cfg->special_type=="not_responding");
+  // The "not responding" dialog has no in-window icon; grey out that field.
+  const bool no_response=cfg->dialog_mode=="special"&&
+      cfg->special_type=="not_responding";
+  SetEnabled(kIdEditSpecialStopIcon,stopped&&!no_response);
+  SetEnabled(kIdBtnBrowseSpecialStopIcon,stopped&&!no_response);
   SetEnabled(kIdComboSpecialStopCount,stopped);
   SetEnabled(kIdBtnSpecialAddOption,stopped);
   SetEnabled(kIdEditSpecialBsodColorValue,cfg->special_bsod_color=="custom");
@@ -3184,7 +3707,7 @@ void LayoutControls(){
   ApplyUacSignState(cfg);
   ApplyDynamicControlState(cfg);
   const bool instruction_ok=cfg->dialog_mode=="special"
-      ?cfg->special_type=="stopped"
+      ?(cfg->special_type=="stopped"||cfg->special_type=="not_responding")
       :(cfg->dialog_type=="TaskDialog"||cfg->dialog_type=="TaskDialogIndirect");
   HWND instruction=Ctl(kIdEditDialogInstruction);
   if(instruction)::EnableWindow(instruction,instruction_ok);
@@ -3207,7 +3730,11 @@ void LayoutControls(){
     bool show=c.page==g_page;
     const int x=L.content_x+c.x, y=L.content_y+c.y-g_scroll;
     const int clip_top=0, clip_bottom=L.ch-StatusHeight();
-    if(y+c.h<=clip_top||y>=clip_bottom)show=false;
+    // Win9x SetWindowRgn on child edits is unreliable; only show controls that
+    // fit entirely in the content area so no region clipping is needed.
+    if(g_reliveex_line){
+      if(y<clip_top||y+c.h>clip_bottom)show=false;
+    } else if(y+c.h<=clip_top||y>=clip_bottom)show=false;
     if(x<L.content_x||x+c.w>L.content_x+L.content_w)show=false;
     if(!show){
       ::SetWindowPos(h,0,0,0,0,0,
@@ -3219,7 +3746,7 @@ void LayoutControls(){
     ::SetWindowPos(h,0,x,y,c.w,win_h,
         SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW|
         SWP_SHOWWINDOW);
-    if(c.kind!=kCombo){
+    if(c.kind!=kCombo&&!g_reliveex_line){
       const int top=clip_top-y, bottom=clip_bottom-y;
       int mark=-1;
       if(top>0||bottom<c.h){
@@ -3240,6 +3767,10 @@ void LayoutControls(){
     }
   }
   ::SendMessageW(g_hwnd,WM_SETREDRAW,TRUE,0);
+  // Win9x keeps stale child paints after a page switch; force a full repaint.
+  if(g_reliveex_line)
+    ::RedrawWindow(g_hwnd,0,0,
+        RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
   PlaceFrameOverlay();
 }
 HWND g_scrollbar=0;
@@ -3273,8 +3804,10 @@ void UpdateScrollBar(){
 }
 LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam);
 bool g_wheel_dispatch=false;
-// Pre-Vista sends WM_MOUSEWHEEL to the focused child; route it through the
-// main window so the same dropdown/page-scroll rules apply on every OS.
+/*
+ Pre-Vista sends WM_MOUSEWHEEL to the focused child; route it through the
+ main window so the same dropdown/page-scroll rules apply on every OS.
+*/
 LRESULT CALLBACK ChildWheelProc(HWND hwnd,UINT message,WPARAM wparam,
                                 LPARAM lparam){
   if(message==WM_MOUSEWHEEL&&g_hwnd&&!g_wheel_dispatch&&
@@ -3496,8 +4029,13 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
         if(id==kIdComboLanguage)g_layout_restart_focus="language";
         if(id==kIdComboLayoutDirection)g_layout_restart_focus="layout";
         if(id==kIdComboTemplateFormat)g_template_format=SelOf(kIdComboTemplateFormat);
-        if(id==kIdComboToastAppList)ApplyToastAppListChoice();
+        const bool app_list=(id==kIdComboToastAppList);
+        const bool register_identity=app_list?ApplyToastAppListChoice():false;
         ReadControls(g_self->config());
+        /* A desktop app needs its own AppUserModelId registration; a
+           packaged identity is already declared by the package manifest. */
+        if(register_identity)g_self->sink()->OnRegisterAppIdentity();
+        if(app_list)ApplyIconPlaceholder(false);
         if(id==kIdComboLanguage){
           std::string error;
           if(g_self->sink()->OnLanguageChanged(g_self->config()->language,&error)){
@@ -3512,7 +4050,8 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
           ApplyUacSignState(g_self->config());
           g_self->sink()->OnConfigEdited();
         }
-        if(id!=kIdComboLanguage){
+        // Refilling the combos would reset the app list selection to "none".
+        if(id!=kIdComboLanguage&&!app_list){
           FillCombos(); SyncControls(); ApplyControlLabels();
         }
         RebuildCurrent();
@@ -3600,10 +4139,39 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
       MINMAXINFO* mm=reinterpret_cast<MINMAXINFO*>(lparam);
       if(mm){
         int fw=0,fh=0; WindowSize(&fw,&fh);
-        mm->ptMinTrackSize.x=fw; mm->ptMinTrackSize.y=fh;
-        mm->ptMaxTrackSize.x=fw; mm->ptMaxTrackSize.y=fh;
+        RECT frame={0,0,fw,fh};
+        const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|
+                          WS_MAXIMIZEBOX|WS_THICKFRAME|WS_CLIPCHILDREN|
+                          (g_native_controls?WS_VSCROLL:0);
+        const bool adjusted=::AdjustWindowRectEx(&frame,style,FALSE,0)!=FALSE;
+        const int chrome_x=adjusted?(frame.right-frame.left)-fw:0;
+        const int chrome_y=adjusted?(frame.bottom-frame.top)-fh:0;
+        mm->ptMinTrackSize.x=fw*70/100+chrome_x;
+        mm->ptMinTrackSize.y=fh*80/100+chrome_y;
+        RECT work={0,0,0,0};
+        if(::SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)){
+          if(work.right>work.left)
+            mm->ptMaxTrackSize.x=work.right-work.left+chrome_x;
+          if(work.bottom>work.top)
+            mm->ptMaxTrackSize.y=work.bottom-work.top;
+        }
       }
       return 0;
+    }
+    case WM_EXITSIZEMOVE:{
+      if(!g_self||!g_self->config())break;
+      RECT rc={0,0,0,0};
+      if(!::GetClientRect(hwnd,&rc)||rc.right<=0)break;
+      int base_w=0,base_h=0; WindowSize(&base_w,&base_h);
+      if(base_w>0){
+        int pct=rc.right*100/base_w;
+        if(pct<70)pct=70;
+        if(pct>150)pct=150;
+        g_self->config()->window_scale=pct;
+      }
+      g_self->config()->window_height=rc.bottom;
+      PersistWindowGeometry();
+      break;
     }
     case WM_MOUSEWHEEL:{
       HWND focus=::GetFocus();
@@ -3658,8 +4226,43 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
       ::RedrawWindow(hwnd,0,0,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
       return 0;
     }
+    case WM_LBUTTONUP:{
+      if(g_nav_dragging){
+        g_nav_dragging=false;
+        ::ReleaseCapture();
+        PersistWindowGeometry();
+        ::InvalidateRect(hwnd,0,FALSE);
+        return 0;
+      }
+      break;
+    }
+    case WM_CAPTURECHANGED:
+      if(g_nav_dragging){g_nav_dragging=false;::InvalidateRect(hwnd,0,FALSE);}
+      break;
+    case WM_SETCURSOR:
+      if(g_nav_hot||g_nav_dragging){
+        ::SetCursor(::LoadCursorW(0,IDC_SIZEWE));
+        return TRUE;
+      }
+      break;
     case WM_MOUSEMOVE:{
       const int x=LOWORD(lparam),y=HIWORD(lparam); int hover=-1;
+      if(g_nav_dragging){
+        const int cw=g_layout.cw>0?g_layout.cw:1;
+        int pct=g_rtl?(cw-x)*100/cw:x*100/cw;
+        if(pct<16)pct=16;
+        if(pct>30)pct=30;
+        if(g_self&&g_self->config()&&
+           pct!=g_self->config()->nav_width_percent){
+          g_self->config()->nav_width_percent=pct;
+          RebuildCurrent();
+        }
+        return 0;
+      }
+      const int edge=NavEdgeX();
+      const bool hot=x>=edge-S(6)&&x<=edge+S(6)&&y>=0&&
+          y<g_layout.ch-StatusHeight();
+      if(hot!=g_nav_hot){g_nav_hot=hot;::InvalidateRect(hwnd,0,FALSE);}
       for(std::size_t i=0;i<g_layout.nav.size();++i){
         const RECT& r=g_layout.nav[i].r;
         if(x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){hover=static_cast<int>(i);break;}
@@ -3670,6 +4273,7 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
     case WM_LBUTTONDOWN:{
       CloseStrayDropdown();
       const int x=LOWORD(lparam),y=HIWORD(lparam);
+      if(g_nav_hot){g_nav_dragging=true;::SetCapture(hwnd);return 0;}
       for(std::size_t i=0;i<g_layout.nav.size();++i){
         const RECT& r=g_layout.nav[i].r;
         if(x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){
@@ -3699,6 +4303,24 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
       ResetThemeAccent(); ::InvalidateRect(hwnd,0,FALSE); break;
     case WM_TIMER:
       if(wparam==kNameHintTimer){InvalidateNameHint();return 0;}
+      if(wparam==kLayoutRestartTimer){
+        // Win9x posts WM_TIMER into the queue; KillTimer cannot remove a pending one.
+        if(!g_layout_restart_pending){
+          ::KillTimer(hwnd,kLayoutRestartTimer);
+          g_layout_restart_seconds=0;
+          return 0;
+        }
+        --g_layout_restart_seconds;
+        if(g_layout_restart_seconds<=0){
+          ::KillTimer(hwnd,kLayoutRestartTimer);
+          g_layout_restart_pending=false;
+          RestartForLayout();
+          return 0;
+        }
+        if(g_self&&g_self->locale())
+          g_self->SetStatus(g_self->locale()->Format(keys::kLogLayoutRestart,
+              std::to_string(g_layout_restart_seconds)));
+        return 0;}
       if(wparam==kMarqueeTimer){
         ++g_marquee_phase;
         ::InvalidateRect(hwnd,0,FALSE);
@@ -3707,6 +4329,8 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
     case WM_DESTROY:
       ::KillTimer(hwnd,kNameHintTimer);
       ::KillTimer(hwnd,kMarqueeTimer);
+      ::KillTimer(hwnd,kLayoutRestartTimer);
+      g_layout_restart_pending=false;
       RemoveTrayIcon();
       if(g_hotkey_registered){::UnregisterHotKey(hwnd,kHotkeyId);g_hotkey_registered=false;}
       ::PostQuitMessage(0); return 0;
@@ -3716,6 +4340,8 @@ LRESULT CALLBACK CeaWindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lpara
 }
 
 }
+
+void SetReliveExMainWindow() { g_reliveex_line = true; }
 
 MainWindow::MainWindow(AppConfig* config,const LocaleTable* table,
                        MainWindowSink* sink,const std::string& config_path,
@@ -3736,18 +4362,28 @@ void MainWindow::SetStatus(const std::string& text){
     SYSTEMTIME now; ::GetLocalTime(&now);
     wchar_t stamp[64];
     ::wsprintfW(stamp,L"[%02d:%02d:%02d] ",now.wHour,now.wMinute,now.wSecond);
-    const int length=::GetWindowTextLengthW(log);
+    /* MSLU's GetWindowTextLengthW returns a wide-char count on Win9x, while
+       EM_SETSEL on an ANSI edit uses byte offsets. WM_GETTEXTLENGTH is a
+       string-free message, so it reports the control's real TCHAR length. */
+    const int length=static_cast<int>(
+        ::SendMessageW(log,WM_GETTEXTLENGTH,0,0));
     ::SendMessageW(log,EM_SETSEL,length,length);
     std::wstring line=std::wstring(stamp)+g_status;
     if(length>0)line=L"\r\n"+line;
     ::SendMessageW(log,EM_REPLACESEL,FALSE,reinterpret_cast<LPARAM>(line.c_str()));
+    if(g_reliveex_line){
+      ::InvalidateRect(log,0,TRUE);
+      ::UpdateWindow(log);
+    }
   }
   if(g_hwnd)::InvalidateRect(g_hwnd,0,FALSE);
   if(g_frame_overlay)::InvalidateRect(g_frame_overlay,0,FALSE);
 }
 void MainWindow::RefreshTexts(){
   if(!g_hwnd)return;
-  ::SetWindowTextW(g_hwnd,L"Crazy Error Asseter");
+  // ASCII caption goes straight through the ANSI API, so MSLU cannot mangle it
+  // into a one-character title on Win9x; NT thunks it to the Unicode window.
+  ::SetWindowTextA(g_hwnd,"Crazy Error Asseter");
   RebuildUiFonts();
   SortCredits();
   FillCombos(); SyncControls(); ApplyControlLabels();
@@ -3808,11 +4444,12 @@ int MainWindow::Show(std::string* diagnostic){
     x=(sw-w)/2; y=(sh-h)/2; if(x<0)x=0; if(y<0)y=0;
   }
   HWND hwnd=::CreateWindowExW(0,WindowClass(),L"Crazy Error Asseter",
-      WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN|
-          (g_native_controls?WS_VSCROLL:0),
+  WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|
+      WS_CLIPCHILDREN|WS_THICKFRAME|(g_native_controls?WS_VSCROLL:0),
       x,y,w,h,
       0,0,::GetModuleHandleW(0),0);
   if(!hwnd){if(diagnostic)diagnostic->append("CreateWindowExW failed");return 1;}
+  if(g_reliveex_line)::SetWindowTextA(hwnd,"Crazy Error Asseter");
   hwnd_=hwnd; g_hwnd=hwnd;
   const wchar_t* overlay_class=g_classic?L"CEA_FrameOverlay_R":L"CEA_FrameOverlay_W";
   WNDCLASSEXW owc; ZeroMemory(&owc,sizeof(owc));
@@ -3848,12 +4485,16 @@ int MainWindow::Show(std::string* diagnostic){
     ::SetForegroundWindow(hwnd);
     if(attached)::AttachThreadInput(our_thread,fg_thread,FALSE);
   }
-  SetStatus(table_->Format(keys::kLogOsBranch,OsDisplayName(version_),
+  const OsIdentity os=DetectOsIdentity();
+  SetStatus(table_->Format(keys::kLogOsBranch,os.name,
+      g_reliveex_line?"ReliveEX":
       caps::RuntimeLineLabel(g_classic?caps::RuntimeLine::kRelive:
                                        caps::RuntimeLine::kWin32)));
-  SetStatus(table_->Get(keys::kLogReady));
-  SetStatus(table_->Get(keys::kLogHint));
+  if(os.prerelease)SetStatus(table_->Get(keys::kLogOsPrerelease));
+  if(os.server)SetStatus(table_->Get(keys::kLogOsServer));
   ApplyHotkey(); sink_->OnConfigEdited();
+  SetStatus(table_->Get(keys::kLogReady));
+  ApplyWindowGeometry();
   ApplyStartupFocus();
   MSG msg; ZeroMemory(&msg,sizeof(msg)); BOOL result;
   while((result=::GetMessageW(&msg,0,0,0))!=0){

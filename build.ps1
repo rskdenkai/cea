@@ -3,7 +3,7 @@ param(
     [ValidateSet("Debug", "Release")]
     [string]$Config = "Debug",
 
-    [ValidateSet("All", "Win32", "Relive", "Modern", "WinUI", "Final")]
+    [ValidateSet("All", "Win32", "Relive", "ReliveEX", "Modern", "WinUI", "Final")]
     [string]$Target = "All"
 )
 
@@ -14,6 +14,7 @@ Set-Location $RepoRoot
 # Every build stages in releases\temp, then promotes into releases\ and removes temp/.
 $ReleaseRoot = Join-Path $RepoRoot "releases"
 $StageRoot = Join-Path $ReleaseRoot "temp"
+$script:LockedFiles = New-Object System.Collections.ArrayList
 
 # Empty without Remove-Item -Recurse (blocked by the safe-delete policy).
 function Clear-CeaDirectory {
@@ -23,6 +24,7 @@ function Clear-CeaDirectory {
         $file = $_.FullName
         try { Remove-Item -Path $file -Force }
         catch {
+            [void]$script:LockedFiles.Add($file)
             Write-Host ("    !! locked, kept: " + $file) -ForegroundColor Yellow
         }
     }
@@ -37,6 +39,7 @@ function Clear-CeaDirectory {
 }
 
 function Initialize-Staging {
+    $script:LockedFiles.Clear()
     Clear-CeaDirectory $StageRoot
     if (Test-Path $StageRoot) {
         if ((Get-ChildItem -Path $StageRoot -Force | Measure-Object).Count -ne 0) {
@@ -55,7 +58,10 @@ function Promote-StagedRelease {
             Where-Object { $_.Extension -ne '.ini' } | ForEach-Object {
                 $file = $_.FullName
                 try { Remove-Item -Path $file -Force }
-                catch { Write-Host ("    !! locked, kept: " + $file) -ForegroundColor Yellow }
+                catch {
+                    [void]$script:LockedFiles.Add($file)
+                    Write-Host ("    !! locked, kept: " + $file) -ForegroundColor Yellow
+                }
             }
         Get-ChildItem -Path $ReleaseRoot -Directory -Force |
             Where-Object { $_.FullName -ne $StageRoot -and $_.Name -ne 'lang' } | ForEach-Object {
@@ -71,13 +77,19 @@ function Promote-StagedRelease {
         $target = Join-Path $ReleaseRoot $relative
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
         try { Move-Item -Path $_.FullName -Destination $target -Force }
-        catch { Write-Host ("    !! locked, kept in temp: " + $relative) -ForegroundColor Yellow }
+        catch {
+            [void]$script:LockedFiles.Add($relative)
+            Write-Host ("    !! locked, kept in temp: " + $relative) -ForegroundColor Yellow
+        }
     }
     Clear-CeaDirectory $StageRoot
     $leftovers = @(Get-ChildItem -Path $StageRoot -Recurse -File -Force)
-    if ($leftovers.Count -ne 0) {
-        throw ("releases\temp still holds {0} file(s) that could not be moved (app probably running): {1}" -f
-            $leftovers.Count, (($leftovers | Select-Object -First 3 -ExpandProperty Name) -join ', '))
+    # A half-promoted bundle mixes an old modern.pri with a new modern.exe/XBF,
+    # which makes the WinUI front end crash on launch. Never ship such a bundle.
+    if ($leftovers.Count -ne 0 -or $script:LockedFiles.Count -ne 0) {
+        $names = @($script:LockedFiles) + @($leftovers | Select-Object -First 3 -ExpandProperty Name)
+        throw ("release files could not be replaced (close the running CEA front end and rebuild): {0}" -f
+            (($names | Select-Object -Unique -First 6) -join ', '))
     }
     if (Test-Path $StageRoot) { Remove-Item -Path $StageRoot -Force }
     $files = Get-ChildItem -Path $ReleaseRoot -Recurse -File
@@ -360,7 +372,8 @@ function New-ReleasePackages {
 
     $items = @(Get-ChildItem -Path $ReleaseRoot -Force |
                Where-Object { $_.Name -ne 'config.ini' -and $_.Name -ne 'lang' -and
-                              $_.Name -ne 'temp' -and $_.Extension -ne '.zip' } |
+                              $_.Name -ne 'experimental' -and $_.Name -ne 'temp' -and
+                              $_.Extension -ne '.zip' } |
                ForEach-Object { $_.FullName })
     Compress-Archive -Path $items -DestinationPath $full -CompressionLevel Optimal -Force
 
@@ -431,6 +444,32 @@ switch ($Target) {
         Enable-Mingw32Preset
         Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName "CEA_relive"
         Promote-StagedRelease -Merge
+    }
+    "ReliveEX" {
+        # Experimental Win95-ME / NT4 line; never merged into the release archives.
+        $cmake = Find-CMake
+        Enable-Mingw32Preset
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName "CEA_reliveex"
+        $dep = Join-Path $RepoRoot "resources\dependency"
+        $mslu = Join-Path $dep "unicows.dll"
+        if (-not (Test-Path $mslu)) { throw "Missing dependency: $mslu" }
+        $core = Join-Path $StageRoot "experimental\core"
+        New-Item -ItemType Directory -Force -Path $core | Out-Null
+        Copy-Item -Path $mslu -Destination $core -Force
+        Copy-Item -Path (Join-Path $dep "mslu-license.txt") `
+                  -Destination (Join-Path $StageRoot "experimental\MSLU_LICENSE.txt") -Force
+        Copy-Item -Path (Join-Path $dep "mslu-redist.txt") `
+                  -Destination (Join-Path $StageRoot "experimental\MSLU_REDIST.txt") -Force
+        Promote-StagedRelease -Merge
+        # Standalone test archive; New-ReleasePackages excludes the experimental folder.
+        $exp = Join-Path $ReleaseRoot "experimental"
+        $expZip = Join-Path $ReleaseRoot ("CEA_{0}_ReliveEX.zip" -f $CeaVersion)
+        Compress-Archive -Path (Join-Path $exp "core"), `
+                               (Join-Path $exp "MSLU_LICENSE.txt"), `
+                               (Join-Path $exp "MSLU_REDIST.txt") `
+                         -DestinationPath $expZip -CompressionLevel Optimal -Force
+        Write-Host ("==> ReliveEX archive: {0} ({1} MB)" -f
+            (Split-Path -Leaf $expZip), [math]::Round((Get-Item $expZip).Length / 1MB, 1)) -ForegroundColor Cyan
     }
     "Modern" {
         Build-Modern

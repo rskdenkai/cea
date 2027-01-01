@@ -1,5 +1,6 @@
 #include "app_user_model_id.h"
 
+#include "aumid_registry.h"
 #include "dynamic_library.h"
 #include "ui_keys.h"
 #include "win_text.h"
@@ -26,7 +27,7 @@ Status SetExplicitAppUserModelId(const std::string& aumid,
     return Status::Error(keys::kLogErrorGetProcAddress,
                          std::string("SetCurrentProcessExplicitAppUserModelID"));
   }
-  const std::wstring wide = Utf8ToWide(aumid);
+  const std::wstring wide = Utf8ToWide(ClampAumid(aumid));
   const long hr = fn(wide.c_str());
   if (hr != 0) {
     if (diagnostic) *diagnostic = "SetCurrentProcessExplicitAppUserModelID failed";

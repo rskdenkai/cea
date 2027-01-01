@@ -4,6 +4,7 @@ project(Crazy_Error_Asseter)
 set(CMAKE_CXX_STANDARD 17)
 
 # Three product lines, two toolchains: x86 MinGW (launcher + relive), x64 MinGW (legacy + narrowhost), MSVC x64 (WinUI 3). core/ is shared C++11 at the Win2000 API level.
+# CEA_reliveex is an experimental fourth line (Win95-ME / NT4) with its own entry point, window class and MSLU loader; it is never part of the release archives.
 if (CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(CEA_ARCH "x86")
 else ()
@@ -41,7 +42,7 @@ string(REPLACE "," "." CEA_VERSION_QUAD_TEXT "${CEA_VERSION_QUAD}")
 configure_file(resources/version_info.h.in
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/version_info.h" @ONLY)
 foreach (rc_file version_launcher.rc version_legacy.rc version_legacy_x86.rc
-        version_relive.rc version_host.rc)
+        version_relive.rc version_reliveex.rc version_host.rc)
     set_property(SOURCE "resources/${rc_file}" APPEND PROPERTY
             OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/version_info.h")
 endforeach ()
@@ -59,7 +60,8 @@ file(GLOB CEA_RC_DEPENDS CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/version.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/cea.manifest"
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/asset_ids.h")
-foreach (rc_file resources/cea.rc resources/relive.rc resources/host.rc)
+foreach (rc_file resources/cea.rc resources/relive.rc resources/reliveex.rc
+        resources/host.rc)
     set_property(SOURCE ${rc_file} APPEND PROPERTY OBJECT_DEPENDS ${CEA_RC_DEPENDS})
 endforeach ()
 set(CEA_CORE_SOURCES
@@ -94,6 +96,7 @@ set(CEA_CORE_SOURCES
         src/core/system_language.cpp
         src/core/overlay_select_win.cpp
         src/core/png_writer.cpp
+        src/core/screen_grab.cpp
         src/core/text_io.cpp
         src/core/toast_xml.cpp
         src/core/toast_presets.cpp
@@ -189,6 +192,32 @@ if (CEA_ARCH STREQUAL "x86")
     target_include_directories(CEA_relive PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resources)
     target_link_libraries(CEA_relive PRIVATE ${CEA_WIN32_LIBS})
     SetReleaseOutput(CEA_relive "${CEA_RELEASE_ROOT}/core")
+
+    # Experimental fourth line: Windows 95/98/ME and NT 4.0. MSLU is loaded
+    # explicitly on Win9x; the generated import slots keep W APIs out of the
+    # PE import table so the old loader can start the exe.
+    add_executable(CEA_reliveex WIN32
+            src/reliveex/app.cpp
+            src/reliveex/compat_api.cpp
+            src/reliveex/message_box.cpp
+            src/reliveex/win9x_compat.cpp
+            src/reliveex/mslu_imports.cpp
+            src/reliveex/main.cpp
+            src/compat/win2000_compat.cpp
+            resources/reliveex.rc
+            resources/version_reliveex.rc)
+    set_target_properties(CEA_reliveex PROPERTIES
+            OUTPUT_NAME reliveex
+            CXX_STANDARD 11
+            CXX_STANDARD_REQUIRED ON
+            CXX_EXTENSIONS OFF)
+    target_compile_definitions(CEA_reliveex PRIVATE
+            _WIN32_WINNT=0x0400 _WIN32_IE=0x0400 CEA_RELIVEEX_DIRECT=1)
+    target_include_directories(CEA_reliveex PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resources)
+    # mslu_imports.cpp defines every W __imp_ thunk core needs, so the exe has
+    # no W API in its import table and unicows.dll is never a load dependency.
+    target_link_libraries(CEA_reliveex PRIVATE ${CEA_WIN32_LIBS})
+    SetReleaseOutput(CEA_reliveex "${CEA_RELEASE_ROOT}/experimental/core")
 else ()
     add_executable(CEA_win32 WIN32 ${CEA_WIN32_SOURCES} resources/version_legacy.rc)
     set_target_properties(CEA_win32 PROPERTIES
@@ -250,7 +279,7 @@ if (MINGW)
     else ()
         set(CEA_LINK_OPTIONS -static-libgcc -static-libstdc++)
     endif ()
-    foreach(t CEA CEA_win32 CEA_win32_x86 CEA_relive CEA_dialog_host CEA_privilege_host)
+    foreach(t CEA CEA_win32 CEA_win32_x86 CEA_relive CEA_reliveex CEA_dialog_host CEA_privilege_host)
         if (TARGET ${t})
             target_link_options(${t} PRIVATE ${CEA_LINK_OPTIONS})
         endif ()

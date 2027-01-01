@@ -4,6 +4,7 @@
 #include "dynamic_library.h"
 #include "image_buffer.h"
 #include "png_writer.h"
+#include "screen_grab.h"
 #include "text_io.h"
 #include "ui_keys.h"
 #include "win_text.h"
@@ -249,53 +250,10 @@ bool CaptureBoundsToRgba(const RECT& bounds, RgbaImage* out) {
   const int w = bounds.right - bounds.left;
   const int h = bounds.bottom - bounds.top;
   if (w <= 0 || h <= 0 || !out) return false;
-
   HDC screen_dc = ::GetDC(0);
   if (!screen_dc) return false;
-  HDC mem_dc = ::CreateCompatibleDC(screen_dc);
-  BITMAPINFO bi;
-  ZeroMemory(&bi, sizeof(bi));
-  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bi.bmiHeader.biWidth = w;
-  bi.bmiHeader.biHeight = -h;
-  bi.bmiHeader.biPlanes = 1;
-  bi.bmiHeader.biBitCount = 32;
-  bi.bmiHeader.biCompression = BI_RGB;
-  void* bits = 0;
-  // An explicit 32bpp DIB section avoids unreliable depth conversion on Win2000 16/24bpp drivers.
-  HBITMAP bmp = mem_dc
-      ? ::CreateDIBSection(screen_dc, &bi, DIB_RGB_COLORS, &bits, 0, 0) : 0;
-  if (!mem_dc || !bmp || !bits) {
-    if (bmp) ::DeleteObject(bmp);
-    if (mem_dc) ::DeleteDC(mem_dc);
-    ::ReleaseDC(0, screen_dc);
-    return false;
-  }
-
-  HGDIOBJ old_obj = ::SelectObject(mem_dc, bmp);
-  BOOL blt_ok = ::BitBlt(mem_dc, 0, 0, w, h, screen_dc, bounds.left,
-                         bounds.top, SRCCOPY | CAPTUREBLT);
-  // CAPTUREBLT may be rejected by early drivers on a screen DC; fall back to SRCCOPY.
-  if (!blt_ok) blt_ok = ::BitBlt(mem_dc, 0, 0, w, h, screen_dc,
-                                 bounds.left, bounds.top, SRCCOPY);
-  ::SelectObject(mem_dc, old_obj);
-
-  bool ok = false;
-  if (blt_ok) {
-    const unsigned char* bgra = static_cast<const unsigned char*>(bits);
-    *out = RgbaImage(static_cast<unsigned int>(w), static_cast<unsigned int>(h));
-    const std::size_t count = out->pixels.size();
-    for (std::size_t i = 0; i < count; i += 4) {
-      out->pixels[i + 0] = bgra[i + 2];
-      out->pixels[i + 1] = bgra[i + 1];
-      out->pixels[i + 2] = bgra[i + 0];
-      out->pixels[i + 3] = 255;
-    }
-    ok = true;
-  }
-
-  ::DeleteObject(bmp);
-  ::DeleteDC(mem_dc);
+  const bool ok = GrabRectToRgba(screen_dc, bounds.left, bounds.top, w, h,
+                                 true, out);
   ::ReleaseDC(0, screen_dc);
   return ok;
 }
@@ -746,8 +704,10 @@ struct BackdropController {
     return true;
   }
 
-  // Win2000/XP have no DWM: a solid-colour WS_CHILD window below SHELLDLL_DefView replaces the visible background.
-  // mode 0 = child of SHELLDLL_DefView; mode 1 = child of the Progman/WorkerW host. Try both, shells differ.
+  /*
+   Win2000/XP have no DWM: a solid-colour WS_CHILD window below SHELLDLL_DefView replaces the visible background.
+   mode 0 = child of SHELLDLL_DefView; mode 1 = child of the Progman/WorkerW host. Try both, shells differ.
+  */
   bool ShowBehindIconsClassic(const RECT& bounds, COLORREF color, int mode) {
     progman = ::FindWindowW(L"Progman", 0);
     if (!progman) return false;
@@ -887,9 +847,11 @@ struct ListViewBackdrop {
     orig_bk = SendLvm(list_view, kLvmGetBkColor, 0, 0, 0x00FFFFFF);
     orig_text_bk = SendLvm(list_view, kLvmGetTextBkColor, 0, 0, kClrNone);
     orig_ex_style = SendLvm(list_view, kLvmGetExtendedStyle, 0, 0, 0);
-    // XP draws icon labels with a drop shadow only while the transparent
-    // background style stays active; forcing a solid bk colour drops it.
-    // Leave those shells to the classic-defview / classic-host strategies.
+    /*
+     XP draws icon labels with a drop shadow only while the transparent
+     background style stays active; forcing a solid bk colour drops it.
+     Leave those shells to the classic-defview / classic-host strategies.
+    */
     if (orig_ex_style & kLvsExTransparentShadowText) return false;
     active = true;
     return true;
@@ -992,8 +954,10 @@ std::wstring TempFullBmpWallpaperPath(bool white) {
   return path;
 }
 
-// Full-screen BMP wallpapers use SPI_SETDESKWALLPAPER directly. Active Desktop
-// is only a fallback for restoring a non-BMP wallpaper. CoInitialize is optional.
+/*
+ Full-screen BMP wallpapers use SPI_SETDESKWALLPAPER directly. Active Desktop
+ is only a fallback for restoring a non-BMP wallpaper. CoInitialize is optional.
+*/
 const GUID kClsidActiveDesktop = {
     0x75048700UL, 0xEF1F, 0x11D0,
     {0x98, 0x88, 0x00, 0x60, 0x97, 0xDE, 0xAC, 0xF9}};
@@ -1087,8 +1051,10 @@ struct WallpaperBackup {
     }
   }
 
-  // Full-screen BMPs need no Active Desktop, so XP keeps drawing icon label
-  // shadows while the two calibration backdrops are active.
+  /*
+   Full-screen BMPs need no Active Desktop, so XP keeps drawing icon label
+   shadows while the two calibration backdrops are active.
+  */
   void SetSolidFullBmp(COLORREF color) {
     const std::wstring file = TempFullBmpWallpaperPath(GetRValue(color) > 127);
     const int w = ::GetSystemMetrics(SM_CXSCREEN);
@@ -1294,8 +1260,10 @@ Status CaptureDesktopIconsTransparent(const std::string& output_dir,
     BackdropStrategy s = {name, settle, begin, color, end};
     strategies.push_back(s);
   };
-  // XP draws icon label shadows only over a real wallpaper. Hijack it with
-  // screen-sized pure white/black BMPs first and restore everything before leaving.
+  /*
+   XP draws icon label shadows only over a real wallpaper. Hijack it with
+   screen-sized pure white/black BMPs first and restore everything before leaving.
+  */
   if (desktop_text_shadow) {
     Add("wallpaper-bmp", 1800,
         [&]() {

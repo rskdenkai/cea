@@ -16,6 +16,7 @@
 | Modern | 僅 x64 | Windows 10 (1809+) / 11 | WinUI `core/modern/modern.exe` |
 | Legacy | x86 與 x64 | Windows Vista ~ 10 (1809 以前) | Win32 `core/legacy/legacy.exe` |
 | Relive | 僅 x86 | Windows 2000 / XP | Win32 `core/relive.exe` |
+| ReliveEX | 僅 x86 | Windows 9x / NT 4.0 | 開發中 |
 
 > Developer／Insider 版本未經詳細測試，並非主要開發目標。基本功能應可正常運作，但不保證完整。
 

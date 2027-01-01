@@ -3,6 +3,7 @@
 #include "embedded_assets.h"
 #include "text_io.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -51,6 +52,15 @@ void SkipSpace(const std::string& s, std::size_t* pos) {
     while (*pos < s.size() && IsSpace(s[*pos])) ++(*pos);
     if (*pos + 1 < s.size() && s[*pos] == '/' && s[*pos + 1] == '/') {
       while (*pos < s.size() && s[*pos] != '\n' && s[*pos] != '\r') ++(*pos);
+      continue;
+    }
+    /* Language files use a block header for translator notes; line comments
+       are still accepted so older exports keep working. */
+    if (*pos + 1 < s.size() && s[*pos] == '/' && s[*pos + 1] == '*') {
+      *pos += 2;
+      while (*pos + 1 < s.size() &&
+             !(s[*pos] == '*' && s[*pos + 1] == '/')) ++(*pos);
+      *pos = (*pos + 1 < s.size()) ? *pos + 2 : s.size();
       continue;
     }
     break;
@@ -277,7 +287,47 @@ struct ValueRange {
   std::string key;
   std::size_t begin;
   std::size_t end;
+  std::size_t comment_pos;
+  bool needs_newline;
+  bool replace_value;
 };
+
+/* Metadata is meant to be edited by the translator, not marked untranslated. */
+bool IsMetadataKey(const std::string& key) {
+  return key == "translator" || key == "language" ||
+         key == "font" || key == "font-fallback";
+}
+
+/* Keep the English source readable inside a // line comment: real line breaks
+   would end the comment and put the rest of the sentence into the JSON. */
+std::string CommentSuffix(const std::string& english) {
+  if (english.empty()) return std::string();
+  std::string safe;
+  safe.reserve(english.size());
+  for (std::size_t i = 0; i < english.size(); ++i) {
+    const char c = english[i];
+    switch (c) {
+      case '\n': safe += "\\n"; break;
+      case '\r': safe += "\\r"; break;
+      case '\t': safe += "\\t"; break;
+      default:
+        safe += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+    }
+  }
+  return " //" + safe;
+}
+
+struct Insertion {
+  std::size_t pos;
+  int order;
+  std::size_t erase;
+  std::string text;
+};
+
+bool InsertionLess(const Insertion& a, const Insertion& b) {
+  if (a.pos != b.pos) return a.pos < b.pos;
+  return a.order < b.order;
+}
 
 }
 
@@ -288,7 +338,7 @@ bool FillLocaleFromEnglish(const std::string& json,
   if (!english.LoadFromString(english_json, error)) return false;
   std::vector<ValueRange> blanks;
   std::map<std::string, bool> present;
-  std::size_t pos = 0, last_value_end = std::string::npos;
+  std::size_t pos = 0, tail_pos = 1;
   SkipSpace(json, &pos);
   if (pos >= json.size() || json[pos] != '{') {
     if (error) *error = "expected '{'";
@@ -321,42 +371,76 @@ bool FillLocaleFromEnglish(const std::string& json,
     }
     range.end = pos;
     present[key] = true;
-    last_value_end = pos;
-    if (value.empty()) blanks.push_back(range);
+    const std::string english_value = english.Get(key.c_str());
+    /* An unchanged English string is just as untranslated as an empty one. */
+    range.replace_value = !value.empty() && !english_value.empty() &&
+                          value == english_value && !IsMetadataKey(key);
+    const bool blank = value.empty() || range.replace_value;
+    if (blank) blanks.push_back(range);
     SkipSpace(json, &pos);
     if (pos >= json.size()) {
       if (error) *error = "unexpected end of object";
       return false;
     }
-    if (json[pos] == '}') { closed = true; break; }
-    if (json[pos] != ',') {
+    const bool has_comma = json[pos] == ',';
+    if (!has_comma && json[pos] != '}') {
       if (error) *error = "expected ',' or '}'";
       return false;
     }
-    ++pos;
+    if (has_comma) ++pos;
+    /* The comment goes after the comma, otherwise it would swallow it. */
+    range.comment_pos = has_comma ? pos : range.end;
+    bool has_line_break = has_comma && pos < json.size() &&
+                          (json[pos] == '\n' || json[pos] == '\r');
+    if (!has_comma) {
+      for (std::size_t i = range.end; i < pos; ++i) {
+        if (json[i] == '\n' || json[i] == '\r') { has_line_break = true; break; }
+      }
+    }
+    range.needs_newline = !has_line_break;
+    tail_pos = pos;
+    if (blank) blanks.back() = range;
+    if (!has_comma) { closed = true; break; }
   }
   if (!closed) {
     if (error) *error = "unclosed object";
     return false;
   }
   if (!out) return true;
-  std::string result = json;
+  std::vector<Insertion> insertions;
+  /* Untranslated entries stay "" and carry the English text as a line comment. */
+  for (std::size_t i = 0; i < blanks.size(); ++i) {
+    const std::string text = english.Get(blanks[i].key.c_str());
+    if (text.empty()) continue;
+    Insertion comment = {blanks[i].comment_pos, 0, 0,
+                         CommentSuffix(text) +
+                             (blanks[i].needs_newline ? "\n" : "")};
+    insertions.push_back(comment);
+    if (blanks[i].replace_value) {
+      Insertion value = {blanks[i].begin, 0,
+                         blanks[i].end - blanks[i].begin, "\"\""};
+      insertions.push_back(value);
+    }
+  }
   std::string extra;
+  bool first = true;
   for (std::map<std::string, std::string>::const_iterator it =
            english.Entries().begin(); it != english.Entries().end(); ++it) {
     if (it->second.empty() || present.find(it->first) != present.end()) continue;
-    extra += ",\n  " + JsonQuote(it->first) + ": " + JsonQuote(it->second);
+    extra += first ? ", " : "\n, ";
+    extra += JsonQuote(it->first) + ": \"\"" + CommentSuffix(it->second);
+    first = false;
   }
   if (!extra.empty()) {
-    const std::size_t at =
-        last_value_end == std::string::npos ? 1 : last_value_end;
-    result.insert(at, extra);
+    Insertion ins = {tail_pos, 1, 0, extra + "\n"};
+    insertions.push_back(ins);
   }
-  for (std::size_t i = blanks.size(); i-- > 0;) {
-    const std::string text = english.Get(blanks[i].key.c_str());
-    if (text.empty()) continue;
-    result.replace(blanks[i].begin, blanks[i].end - blanks[i].begin,
-                   JsonQuote(text));
+  std::sort(insertions.begin(), insertions.end(), InsertionLess);
+  std::string result = json;
+  for (std::size_t i = insertions.size(); i-- > 0;) {
+    if (insertions[i].erase)
+      result.erase(insertions[i].pos, insertions[i].erase);
+    result.insert(insertions[i].pos, insertions[i].text);
   }
   *out = result;
   return true;

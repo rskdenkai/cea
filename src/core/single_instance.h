@@ -14,12 +14,16 @@ void EndElevationHandoff();
 // Drops the mutex before the current process exits, so an elevated replacement can start immediately.
 void ReleaseSingleInstance();
 
-// Retries AcquireSingleInstance while a previous instance is shutting down.
-// Returns true only when this process now owns the mutex.
+/*
+ Retries AcquireSingleInstance while a previous instance is shutting down.
+ Returns true only when this process now owns the mutex.
+*/
 bool WaitForSingleInstance(const wchar_t* line, unsigned int timeout_ms);
 
-// A retiring instance can release its mutex before its window is destroyed.
-// Wait for that window, so an elevated replacement never builds a second one.
+/*
+ A retiring instance can release its mutex before its window is destroyed.
+ Wait for that window, so an elevated replacement never builds a second one.
+*/
 bool WaitForPeerWindow(const wchar_t* line, unsigned int timeout_ms);
 
 void WaitForPredecessor();

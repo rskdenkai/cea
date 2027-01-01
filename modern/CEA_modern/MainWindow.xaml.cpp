@@ -42,6 +42,7 @@
 #undef FindText
 #include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Management.Deployment.h>
 #include <winrt/Windows.UI.Notifications.h>
 #include <winrt/Windows.UI.Text.h>
@@ -85,6 +86,7 @@ Microsoft::UI::Xaml::Duration FadeDuration() {
 struct InstalledApp {
   std::wstring name;
   std::wstring icon;
+  std::wstring aumid;
 };
 
 std::wstring RegText(HKEY key, const wchar_t* value) {
@@ -247,7 +249,18 @@ void AppendStoreApps(std::vector<InstalledApp>* apps) {
           if (!icon.empty()) break;
         }
       }
-      apps->push_back({name, icon});
+      std::wstring aumid;
+      try {
+        for (auto const& entry : package.GetAppListEntries()) {
+          const std::wstring id(entry.AppUserModelId().c_str());
+          if (!id.empty()) { aumid = id; break; }
+        }
+      } catch (...) {
+      }
+      if (aumid.empty()) {
+        aumid = std::wstring(package.Id().FamilyName().c_str()) + L"!App";
+      }
+      apps->push_back({name, icon, aumid});
     }
   } catch (...) {
   }
@@ -267,6 +280,8 @@ const std::vector<InstalledApp>& InstalledApps() {
       if (!unique.empty() && cea::LocaleCompare(unique.back().name, app.name) == 0) {
         if (unique.back().icon.empty() && !app.icon.empty())
           unique.back().icon = app.icon;
+        if (unique.back().aumid.empty() && !app.aumid.empty())
+          unique.back().aumid = app.aumid;
         continue;
       }
       unique.push_back(app);
@@ -870,6 +885,44 @@ void ShowTrayMenu(HWND hwnd) {
 }
 int g_min_width = 0;
 int g_min_height = 0;
+int g_base_width = 0;
+int g_base_height = 0;
+int g_max_width = 0;
+int g_max_height = 0;
+cea::AppConfig* g_geometry_config = nullptr;
+std::string g_geometry_config_path;
+
+/*
+ The dialog page's two-column grids hold 200 DIP ComboBoxes (MinWidth=200)
+ with 12 DIP spacing. Adding card padding (2*16), ScrollViewer padding (2*24)
+ and the compact nav rail (48) needs 540 DIP; below that WinUI clips the
+ right-hand drop-down chevrons and their popup lists. 540 DIP is 675 px at
+ 125% DPI, i.e. ~96% of the 560 DIP default (the 672 px reference window).
+*/
+constexpr int kModernMinWidthDip = 540;
+constexpr int kModernMinScale = 96;
+
+void ApplyModernWindowGeometry() {
+  HWND hwnd = AppWindowHandle();
+  if (!hwnd || !g_geometry_config || g_base_width <= 0) return;
+  int scale = g_geometry_config->window_scale;
+  if (scale < kModernMinScale) scale = kModernMinScale;
+  if (scale > 150) scale = 150;
+  int w = g_base_width * scale / 100;
+  if (w < g_min_width) w = g_min_width;
+  if (g_max_width > 0 && w > g_max_width) w = g_max_width;
+  int h = g_geometry_config->window_height > 0
+      ? g_geometry_config->window_height : g_base_height;
+  if (h < g_min_height) h = g_min_height;
+  if (g_max_height > 0 && h > g_max_height) h = g_max_height;
+  RECT outer = {0, 0, 0, 0}, client = {0, 0, 0, 0};
+  ::GetWindowRect(hwnd, &outer);
+  ::GetClientRect(hwnd, &client);
+  const int chrome_x = (outer.right - outer.left) - client.right;
+  const int chrome_y = (outer.bottom - outer.top) - client.bottom;
+  ::SetWindowPos(hwnd, nullptr, 0, 0, w + chrome_x, h + chrome_y,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
 
 LRESULT CALLBACK TitlebarWndProc(HWND hwnd, UINT message, WPARAM wparam,
                                  LPARAM lparam) {
@@ -924,8 +977,10 @@ LRESULT CALLBACK TitlebarWndProc(HWND hwnd, UINT message, WPARAM wparam,
     cea::UnregisterUserAppIdentities(nullptr);
     cea::CleanupUacSamples();
     cea::CleanupUacCertificates();
-    // WinUI keeps the DispatcherQueue (and the single-instance mutex) alive after
-    // the last window closes; a real exit lets an elevated replacement start.
+    /*
+     WinUI keeps the DispatcherQueue (and the single-instance mutex) alive after
+     the last window closes; a real exit lets an elevated replacement start.
+    */
     ::ExitProcess(0);
   }
   if (message == WM_SETTINGCHANGE && lparam) {
@@ -937,6 +992,23 @@ LRESULT CALLBACK TitlebarWndProc(HWND hwnd, UINT message, WPARAM wparam,
     MINMAXINFO* info = reinterpret_cast<MINMAXINFO*>(lparam);
     info->ptMinTrackSize.x = g_min_width;
     info->ptMinTrackSize.y = g_min_height;
+    RECT work = {0, 0, 0, 0};
+    if (::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
+      if (work.right > work.left) info->ptMaxTrackSize.x = work.right - work.left;
+      if (work.bottom > work.top) info->ptMaxTrackSize.y = work.bottom - work.top;
+    }
+  }
+  if (message == WM_EXITSIZEMOVE && g_geometry_config && g_base_width > 0) {
+    RECT client = {0, 0, 0, 0};
+    if (::GetClientRect(hwnd, &client) && client.right > 0) {
+      int scale = client.right * 100 / g_base_width;
+      if (scale < kModernMinScale) scale = kModernMinScale;
+      if (scale > 150) scale = 150;
+      g_geometry_config->window_scale = scale;
+      g_geometry_config->window_height = client.bottom;
+      std::string diag;
+      cea::SaveConfig(g_geometry_config_path, *g_geometry_config, &diag);
+    }
   }
   return ::CallWindowProcW(g_original_wnd_proc, hwnd, message, wparam, lparam);
 }
@@ -1119,8 +1191,10 @@ void Enqueue(
   else work();
 }
 
-// Registry, certificate and temp-file cleanup has nothing to do with the first
-// frame, so it must not hold up the UI thread during startup.
+/*
+ Registry, certificate and temp-file cleanup has nothing to do with the first
+ frame, so it must not hold up the UI thread during startup.
+*/
 DWORD WINAPI StartupMaintenanceThread(void*) {
   std::string diag;
   cea::UnregisterUserAppIdentities(&diag);
@@ -1372,7 +1446,8 @@ std::vector<winrt::hstring> SpecialColorItems(cea::LocaleTable const& table) {
 bool InstructionSupported(int mode, std::string const& api,
                           std::string const& special_type) {
   if (mode == 2) return true;
-  if (mode == 1) return special_type == "stopped";
+  if (mode == 1)
+    return special_type == "stopped" || special_type == "not_responding";
   return api == "TaskDialog" || api == "TaskDialogIndirect";
 }
 
@@ -1456,6 +1531,7 @@ MainWindow::MainWindow() {
     NavView().SelectedItem(NavHome());
   }
   ApplyHotkey();
+  SetStatus(locale_.Get(cea::keys::kLogReady));
   ui_queue_.TryEnqueue(
       winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
       [this]() {
@@ -1486,16 +1562,16 @@ bool MainWindow::OnBackgroundHotkey(void* context) {
   std::string produced, diag;
   cea::Status result;
   if (config.capture_target == "desktop_icons") {
-    cea::DesktopIconCaptureResult icons;
-    result = cea::CaptureDesktopIconsTransparent(
-        config.output_dir, config.output_name, false, 400, &icons, &diag,
-        true, true);
-    produced = icons.icons_path;
+    result = cea::CaptureDesktopIconsWithTray(
+        nullptr, nullptr, config.output_dir, config.output_name, 400,
+        &produced, &diag, true, true);
   } else {
-    void* target = cea::PickCaptureTarget();
+    void* target = cea::PickCaptureTarget(config.keep_cea_visible);
     cea::WindowShotResult shot;
+    cea::WindowShotOptions shot_options = config.window_shot;
+    shot_options.include_cea_window = config.keep_cea_visible;
     result = cea::CaptureWindowVariants(config.output_dir, config.output_name,
-                                        target, config.window_shot, &shot,
+                                        target, shot_options, &shot,
                                         &diag);
     produced = shot.primary_path;
   }
@@ -1545,6 +1621,8 @@ void MainWindow::ApplyHotkey() {
     cea::RunHotkeyLoop(combo, &MainWindow::OnBackgroundHotkey, this, &diag);
   });
   while (hotkey_thread_id_ == 0) ::Sleep(1);
+  SetStatus(locale_.Format(cea::keys::kLogHotkeyOn,
+                           cea::HotkeyToString(combo)));
 }
 
 void MainWindow::ApplyWindowIcon() {
@@ -1558,7 +1636,7 @@ void MainWindow::ApplyWindowIcon() {
   g_tray_hwnd = hwnd;
   AddTrayIcon();
   LONG style = ::GetWindowLongW(hwnd, GWL_STYLE);
-  style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+  style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
   ::SetWindowLongW(hwnd, GWL_STYLE, style);
 
   typedef unsigned int(WINAPI* FnGetDpiForWindow)(HWND);
@@ -1578,8 +1656,23 @@ void MainWindow::ApplyWindowIcon() {
   if (dpi < 96) dpi = 96;
   const int width = ::MulDiv(560, static_cast<int>(dpi), 96);
   const int height = ::MulDiv(820, static_cast<int>(dpi), 96);
-  g_min_width = width;
-  g_min_height = height;
+  g_base_width = width;
+  g_base_height = height;
+  /*
+   Keep enough room for the 200 DIP combo boxes in the two-column grids;
+   otherwise the right-hand drop-down button is clipped on narrow windows.
+  */
+  g_min_width = ::MulDiv(kModernMinWidthDip, static_cast<int>(dpi), 96);
+  /*
+   400 DIP is ~49% of the 820 DIP default, matching the smallest usable
+   client area at 125% DPI (501 px of a 1025 px default window).
+  */
+  g_min_height = ::MulDiv(400, static_cast<int>(dpi), 96);
+  g_max_width = width * 150 / 100;
+  RECT work = {0, 0, 0, 0};
+  if (::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) &&
+      work.bottom > work.top)
+    g_max_height = work.bottom - work.top;
   const int screen_w = ::GetSystemMetrics(SM_CXSCREEN);
   const int screen_h = ::GetSystemMetrics(SM_CYSCREEN);
   ::SetWindowPos(hwnd, nullptr, (screen_w - width) / 2, (screen_h - height) / 2,
@@ -1617,10 +1710,14 @@ void MainWindow::LoadState() {
   SyncControlsFromConfig();
   ApplyRtlLayout();
   ApplyAnimationSettings();
-  SetStatus(locale_.Format(cea::keys::kLogOsBranch,
-      cea::OsDisplayName(CurrentOsVersion()),
+  const cea::OsIdentity os = cea::DetectOsIdentity();
+  SetStatus(locale_.Format(cea::keys::kLogOsBranch, os.name,
       cea::caps::RuntimeLineLabel(cea::caps::RuntimeLine::kModern)));
-  SetStatus(locale_.Get(cea::keys::kLogReady));
+  if (os.prerelease) SetStatus(locale_.Get(cea::keys::kLogOsPrerelease));
+  if (os.server) SetStatus(locale_.Get(cea::keys::kLogOsServer));
+  g_geometry_config = &config_;
+  g_geometry_config_path = config_path_;
+  ApplyModernWindowGeometry();
 }
 
 int MainWindow::LanguageIndexFor(std::string const& lang) const {
@@ -1764,6 +1861,8 @@ void MainWindow::ApplyTexts() {
   FillCombo(HotkeyKeyCombo(), hotkey_keys);
   SetHeader(TargetCombo(), ToHString(locale_.Get(cea::keys::kWindowCaptureTarget)));
   TaskbarSeparateCheck().Content(box_value(ToHString(locale_.Get(cea::keys::kWindowCaptureTaskbar))));
+  KeepCeaCheck().Content(box_value(ToHString(locale_.Get(cea::keys::kCaptureKeepCea))));
+  ToastIconHintText().Text(ToHString(locale_.Get(cea::keys::kToastPageIconFallback)));
   SetHeader(CaptureMethodCombo(), ToHString(locale_.Get(cea::keys::kWindowCaptureMethod)));
   IconsDelayHeader().Text(ToHString(locale_.Get(cea::keys::kWindowCaptureIconsDelay)));
   HotkeyCheck().Content(box_value(ToHString(locale_.Get(cea::keys::kWindowHotkeyEnable))));
@@ -1792,7 +1891,8 @@ void MainWindow::ApplyTexts() {
       box_value(ToHString(locale_.Get(cea::keys::kWindowRestartElevated))));
   UpdateUacAdminHint();
   FillCombo(UacSignCombo(), LocalizedItems(locale_, {
-      cea::keys::kUacPageUnsigned, cea::keys::kUacPageSigned}));
+      cea::keys::kUacPageUnsigned, cea::keys::kUacPageSigned,
+      cea::keys::kUacPageBlocked}));
 
   LabelToastHeader().Text(ToHString(locale_.Get(cea::keys::kWindowGroupToast)));
   SetHeader(ToastSourceBox(), ToHString(locale_.Get(cea::keys::kWindowToastSource)));
@@ -1841,6 +1941,8 @@ void MainWindow::ApplyTexts() {
   SetHeader(ToastLaunchBox(), ToHString(locale_.Get(cea::keys::kToastPageLaunch)));
   SetHeader(ToastXmlBox(), ToHString(locale_.Get(cea::keys::kToastPageXml)));
   ToastSilentCheck().Content(box_value(ToHString(locale_.Get(cea::keys::kToastPageSilent))));
+  ToastMoreOptionsCheck().Content(box_value(
+      ToHString(locale_.Get(cea::keys::kToastPageMoreOptions))));
   ToastShowAttributionCheck().Content(
       box_value(ToHString(locale_.Get(cea::keys::kToastPageShowAttribution))));
   FillCombo(ToastScenarioCombo(), LocalizedItems(locale_, {
@@ -2075,6 +2177,8 @@ void MainWindow::ApplyTexts() {
         cea::SpecialOptionDefault(locale_, static_cast<int>(i + 1))));
   }
   SetHeader(SpecialStopDetailBox(), ToHString(locale_.Get(cea::keys::kSpecialStopDetail)));
+  SpecialShowDetailsCheck().Content(
+      box_value(ToHString(locale_.Get(cea::keys::kSpecialShowDetails))));
 
   FillCombo(DialogWidthCombo(), LocalizedItems(locale_, {
       cea::keys::kDialogWidthWide, cea::keys::kDialogWidthNarrow}));
@@ -2094,11 +2198,12 @@ void MainWindow::ApplyTexts() {
   AboutContributorsHeader().Visibility(
       AboutContributorsList().Children().Size() > 0
           ? Visibility::Visible : Visibility::Collapsed);
+  ApplyAboutColumns(ContentScroll().ViewportWidth() - 128.0);
   ApplyRtlLayout();
   suppress_events_ = false;
 }
 
-void MainWindow::FillCreditPanel(StackPanel const& panel,
+void MainWindow::FillCreditPanel(Grid const& panel,
                                  std::string const& yaml_file) {
   panel.Children().Clear();
   std::string err;
@@ -2148,6 +2253,21 @@ void MainWindow::FillCreditPanel(StackPanel const& panel,
     name.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
     text.Children().Append(name);
 
+    /*
+     Only YAML entries with "content" get a description line. Without one the
+     text stack is name + links, centered on the 44 px avatar like every row.
+    */
+    const std::string description =
+        cea::CreditDisplayContent(entry, display_lang);
+    if (!description.empty()) {
+      TextBlock desc;
+      desc.Text(ToHString(description));
+      desc.FontSize(12);
+      desc.Opacity(0.7);
+      desc.TextWrapping(TextWrapping::Wrap);
+      text.Children().Append(desc);
+    }
+
     std::size_t link_count = entry.url_names.size();
     if (entry.url_links.size() < link_count) link_count = entry.url_links.size();
     if (link_count > 0) {
@@ -2177,17 +2297,6 @@ void MainWindow::FillCreditPanel(StackPanel const& panel,
         links.Children().Append(link);
       }
       if (links.Children().Size() > 0) text.Children().Append(links);
-    }
-
-    const std::string description =
-        cea::CreditDisplayContent(entry, display_lang);
-    if (!description.empty()) {
-      TextBlock desc;
-      desc.Text(ToHString(description));
-      desc.FontSize(12);
-      desc.Opacity(0.7);
-      desc.TextWrapping(TextWrapping::Wrap);
-      text.Children().Append(desc);
     }
     row.Children().Append(text);
     panel.Children().Append(row);
@@ -2228,7 +2337,7 @@ void MainWindow::SyncControlsFromConfig() {
   ApplyCustomNameVisibility();
 
   ToastSourceBox().Text(ToHString(config_.toast.source));
-  ToastAumidBox().Text(ToHString(config_.toast.aumid));
+  ToastAumidBox().Text(ToHString(cea::ClampAumid(config_.toast.aumid)));
   ToastAttributionBox().Text(ToHString(config_.toast.attribution));
   ToastTitleBox().Text(ToHString(config_.toast.title));
   ToastBodyBox().Text(ToHString(config_.toast.body));
@@ -2237,6 +2346,9 @@ void MainWindow::SyncControlsFromConfig() {
   ToastImage1Box().Text(ToHString(config_.toast.image1.path));
   ToastImage2Box().Text(ToHString(config_.toast.image2.path));
   ToastShowAttributionCheck().IsChecked(config_.toast.show_attribution);
+  ToastMoreOptionsCheck().IsChecked(config_.toast_more_options);
+  ApplyToastOptionVisibility();
+  SetToastIconHint(false);
   ToastSilentCheck().IsChecked(config_.toast.silent);
   ToastScenarioCombo().SelectedIndex(ComboDisplayIndex(
       ToastScenarioCombo(),
@@ -2253,7 +2365,8 @@ void MainWindow::SyncControlsFromConfig() {
   ToastIconBox().Text(ToHString(config_.toast.app_icon));
 
   title_field_is_program_ = dialog_mode_index_ == 1 &&
-      config_.special_type == "stopped";
+      (config_.special_type == "stopped" ||
+       config_.special_type == "not_responding");
   DialogTitleBox().Text(ToHString(title_field_is_program_
       ? config_.special_program : config_.dialog_title));
   DialogInstructionBox().Text(ToHString(config_.dialog_instruction));
@@ -2272,6 +2385,7 @@ void MainWindow::SyncControlsFromConfig() {
 
   TargetCombo().SelectedIndex(config_.capture_target == "desktop_icons" ? 1 : 0);
   TaskbarSeparateCheck().IsChecked(config_.desktop_taskbar_separate);
+  KeepCeaCheck().IsChecked(config_.keep_cea_visible);
   ApplyCaptureTargetVisibility();
   CaptureMethodCombo().SelectedIndex(config_.capture_method == "focus" ? 1 : 0);
   IconsDelayBox().Text(ToHString(std::to_string(config_.desktop_icons_delay_ms)));
@@ -2282,7 +2396,8 @@ void MainWindow::SyncControlsFromConfig() {
   UacIconBox().Text(ToHString(cea::MakeIconSpec(config_.uac_icon, config_.uac_icon_index)));
   UacFileNameBox().Text(ToHString(config_.uac_file_name));
   UacSignCombo().SelectedIndex(ComboDisplayIndex(
-      UacSignCombo(), config_.uac_signed ? 1 : 0));
+      UacSignCombo(),
+      config_.uac_blocked_prompt ? 2 : (config_.uac_signed ? 1 : 0)));
   ApplyUacSignState();
   ComposeOutputBox().Text(ToHString(config_.compose_output_path));
 
@@ -2360,6 +2475,7 @@ void MainWindow::SyncControlsFromConfig() {
     option_boxes[i].Text(ToHString(labels[i]));
   }
   SpecialStopDetailBox().Text(ToHString(config_.special_stop_detail));
+  SpecialShowDetailsCheck().IsChecked(config_.special_show_details);
 
   const cea::WindowShotOptions& shot = config_.window_shot;
   ShotOutputActiveCheck().IsChecked(shot.save_active_transparent ||
@@ -2407,6 +2523,7 @@ void MainWindow::ReadControlsToConfig() {
   const int target_index = TargetCombo().SelectedIndex();
   config_.capture_target = target_index == 1 ? "desktop_icons" : "window";
   config_.desktop_taskbar_separate = TaskbarSeparateCheck().IsChecked().GetBoolean();
+  config_.keep_cea_visible = KeepCeaCheck().IsChecked().GetBoolean();
   ApplyCaptureTargetVisibility();
   config_.capture_method =
       CaptureMethodCombo().SelectedIndex() == 1 ? "focus" : "overlay";
@@ -2440,6 +2557,8 @@ void MainWindow::ReadControlsToConfig() {
       ? config_.toast.app_path : FromHString(ToastIconBox().Text());
   config_.toast.show_attribution =
       ToastShowAttributionCheck().IsChecked().GetBoolean();
+  config_.toast_more_options =
+      ToastMoreOptionsCheck().IsChecked().GetBoolean();
   config_.toast.silent = ToastSilentCheck().IsChecked().GetBoolean();
   const int scenario = ComboSourceIndex(ToastScenarioCombo(),
                                         ToastScenarioCombo().SelectedIndex());
@@ -2511,8 +2630,10 @@ void MainWindow::ReadControlsToConfig() {
   { std::string p; int i; cea::ParseIconSpec(FromHString(UacIconBox().Text()), &p, &i);
     config_.uac_icon = p; config_.uac_icon_index = i; }
   config_.uac_file_name = FromHString(UacFileNameBox().Text());
-  config_.uac_signed = ComboSourceIndex(UacSignCombo(),
-                                        UacSignCombo().SelectedIndex()) == 1;
+  const int uac_sign = ComboSourceIndex(UacSignCombo(),
+                                       UacSignCombo().SelectedIndex());
+  config_.uac_signed = uac_sign == 1;
+  config_.uac_blocked_prompt = uac_sign == 2;
   config_.dialog_show_external =
       DialogShowExternalCheck().IsChecked().GetBoolean();
   config_.dialog_show_titlebar =
@@ -2567,6 +2688,8 @@ void MainWindow::ReadControlsToConfig() {
   }
   config_.special_stop_options = options;
   config_.special_stop_detail = FromHString(SpecialStopDetailBox().Text());
+  config_.special_show_details =
+      SpecialShowDetailsCheck().IsChecked().GetBoolean();
 
   cea::WindowShotOptions& shot = config_.window_shot;
   const bool active = ShotOutputActiveCheck().IsChecked().GetBoolean();
@@ -2599,6 +2722,7 @@ void MainWindow::OnSettingsChanged(
   ApplyRtlLayout();
   cea::ApplyOutputPolicy(config_);
   ApplyCustomNameVisibility();
+  ApplyToastOptionVisibility();
   ApplyAnimationSettings();
   ApplyDialogModeVisibility();
   ApplyTheme();
@@ -2659,8 +2783,10 @@ void MainWindow::FillInstalledApps() {
   apps_loaded_ = true;
 }
 
-// Enumerating ARP keys and MSIX packages is slow; warm the cache off the UI
-// thread and fill the combo after the first frame.
+/*
+ Enumerating ARP keys and MSIX packages is slow; warm the cache off the UI
+ thread and fill the combo after the first frame.
+*/
 void MainWindow::ScheduleInstalledApps() {
   if (apps_scheduled_ || apps_loaded_) return;
   apps_scheduled_ = true;
@@ -2935,8 +3061,29 @@ void MainWindow::ApplyCaptureTargetVisibility() {
                                             : Visibility::Collapsed);
   CaptureMethodCombo().Visibility(desktop ? Visibility::Collapsed
                                           : Visibility::Visible);
+  KeepCeaCheck().Visibility(desktop ? Visibility::Collapsed
+                                    : Visibility::Visible);
   IconsDelayBox().Visibility(desktop ? Visibility::Visible
                                      : Visibility::Collapsed);
+}
+
+void MainWindow::SetToastIconHint(bool show) {
+  ToastIconHint().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+}
+
+void MainWindow::OnToastIconHintCloseClick(
+    winrt::Windows::Foundation::IInspectable const&,
+    RoutedEventArgs const&) {
+  SetToastIconHint(false);
+}
+
+void MainWindow::ApplyToastOptionVisibility() {
+  ToastAttributionBox().Visibility(
+      ToastShowAttributionCheck().IsChecked().GetBoolean()
+          ? Visibility::Visible : Visibility::Collapsed);
+  ToastMoreOptionsPanel().Visibility(
+      ToastMoreOptionsCheck().IsChecked().GetBoolean()
+          ? Visibility::Visible : Visibility::Collapsed);
 }
 
 void MainWindow::ApplyIconIndexVisibility() {
@@ -2989,7 +3136,7 @@ winrt::hstring MainWindow::DefaultTextFor(TextBox const& box) {
   if (box == SpecialStopIconBox())
     return ToHString(defaults.special_stop_icon);
   if (box == SpecialStopTitleIconBox())
-    return ToHString(defaults.special_stop_title_icon);
+    return ToHString(cea::DefaultSpecialTitleIcon());
   if (box == SpecialStopDetailBox())
     return ToHString(defaults.special_stop_detail);
   const std::vector<TextBox> options = {
@@ -3362,6 +3509,7 @@ void MainWindow::OnResetSettingsClick(
   ApplyUiFont(); ApplyTheme(); ApplyTexts();
   SyncControlsFromConfig(); ApplyAnimationSettings();
   ApplyDialogModeVisibility(); ApplySpecialVisibility();
+  ApplyModernWindowGeometry();
   suppress_events_ = false;
   SetStatus(locale_.Get(cea::keys::kLogSettingsReset));
 }
@@ -3460,7 +3608,8 @@ void MainWindow::ApplyDialogComboItems() {
 
 void MainWindow::ApplyDialogTitleField() {
   const bool program = dialog_mode_index_ == 1 &&
-      config_.special_type == "stopped";
+      (config_.special_type == "stopped" ||
+       config_.special_type == "not_responding");
   SetHeader(DialogTitleBox(), ToHString(locale_.Get(
       program ? cea::keys::kSpecialProgram : cea::keys::kWindowDialogTitle)));
   if (program != title_field_is_program_) {
@@ -3508,9 +3657,24 @@ void MainWindow::ApplySpecialVisibility() {
   SpecialBsodPanel().Visibility(
       special && config_.special_type == "bsod" ? Visibility::Visible
                                                 : Visibility::Collapsed);
-  SpecialStoppedPanel().Visibility(
-      special && config_.special_type == "stopped" ? Visibility::Visible
-                                                  : Visibility::Collapsed);
+  const bool no_response =
+      special && config_.special_type == "not_responding";
+  const bool stopped_like = special &&
+      (config_.special_type == "stopped" || no_response);
+  SpecialStoppedPanel().Visibility(stopped_like
+      ? Visibility::Visible : Visibility::Collapsed);
+  /* The "not responding" dialog has no in-window icon: keep the program icon
+     field in place but greyed out, with WerFault's icon in the title bar. */
+  SpecialStopIconBox().IsEnabled(!no_response);
+  BtnBrowseSpecialStopIcon().IsEnabled(!no_response);
+  SpecialShowDetailsCheck().Visibility(stopped_like
+      ? Visibility::Visible : Visibility::Collapsed);
+  SpecialStopDetailBox().Visibility(
+      stopped_like && config_.special_show_details
+          ? Visibility::Visible : Visibility::Collapsed);
+  SpecialStopTitleIconBox().PlaceholderText(
+      stopped_like ? ToHString(cea::DefaultSpecialTitleIcon())
+                   : winrt::hstring());
   SpecialBsodColorValueBox().Visibility(
       config_.special_bsod_color == "custom" ? Visibility::Visible
                                              : Visibility::Collapsed);
@@ -3523,6 +3687,8 @@ void MainWindow::ApplySpecialVisibility() {
   for (int i = 0; i < 5; ++i) {
     option_boxes[static_cast<std::size_t>(i)].Visibility(
         i < count ? Visibility::Visible : Visibility::Collapsed);
+    option_boxes[static_cast<std::size_t>(i)].PlaceholderText(ToHString(
+        cea::SpecialOptionDefault(locale_, i + 1, config_.special_type)));
   }
   if (special && !special_reset_done_) {
     special_reset_done_ = true;
@@ -3543,7 +3709,9 @@ void MainWindow::ApplyDialogModeVisibility() {
   const bool special_mode = dialog_mode_index_ == 1;
   const bool classic_mode = dialog_mode_index_ == 0;
   const bool font_allowed = !special_mode || config_.special_type == "bsod";
-  const bool stopped = special_mode && config_.special_type == "stopped";
+  const bool stopped = special_mode &&
+      (config_.special_type == "stopped" ||
+       config_.special_type == "not_responding");
   const Visibility generic_fields =
       special_mode && !stopped ? Visibility::Collapsed : Visibility::Visible;
   auto field_visibility = [&](auto const& box) {
@@ -3789,11 +3957,201 @@ void MainWindow::ShowPageTag(winrt::hstring const& tag) {
   AnimatePageEntrance(page);
 }
 
+namespace {
+// A card needs roughly this much room to keep its two-column inner grids usable.
+constexpr double kMinPageColumnWidth = 480.0;
+constexpr int kMaxPageColumns = 3;
+const wchar_t kColumnGridTag[] = L"cea_page_columns";
+// Credit rows on the about page: avatar + name + links must stay on one line.
+constexpr double kMinCreditColumnWidth = 240.0;
+constexpr double kCreditColumnSpacing = 18.0;
+constexpr int kMaxCreditColumns = 4;
+}
+
+/*
+ Wrap each content page's children in a Grid once. Keeping the original
+ elements (never cloning them) lets the same cards be placed into 1..3
+ columns just by changing Row/Column attached properties. A section title and
+ the card below it are bound into one cell so they can never be torn apart.
+*/
+void MainWindow::EnsurePageColumnGrids() {
+  const std::vector<Panel> pages = {PageCapture(), PageUac(), PageToast(),
+                                    PageDialog(), PageSettings()};
+  for (auto const& page : pages) {
+    auto children = page.Children();
+    if (children.Size() == 1) {
+      auto existing = children.GetAt(0).try_as<Grid>();
+      if (existing && unbox_value_or<winrt::hstring>(
+              existing.Tag(), L"") == kColumnGridTag) continue;
+    }
+    Grid grid;
+    grid.Tag(box_value(winrt::hstring(kColumnGridTag)));
+    grid.ColumnSpacing(12);
+    grid.RowSpacing(12);
+    grid.VerticalAlignment(VerticalAlignment::Top);
+    std::vector<UIElement> items;
+    const unsigned int count = children.Size();
+    for (unsigned int i = 0; i < count; ++i) items.push_back(children.GetAt(i));
+    children.Clear();
+    for (std::size_t i = 0; i < items.size();) {
+      if (items[i].try_as<TextBlock>() && i + 1 < items.size()) {
+        StackPanel section;
+        section.Spacing(6);
+        section.VerticalAlignment(VerticalAlignment::Top);
+        section.Children().Append(items[i]);
+        section.Children().Append(items[i + 1]);
+        grid.Children().Append(section);
+        i += 2;
+      } else {
+        /*
+         Grid rows take the tallest card's height; without Top alignment a
+         short hint card would stretch into a tall empty panel.
+        */
+        items[i].as<FrameworkElement>().VerticalAlignment(VerticalAlignment::Top);
+        grid.Children().Append(items[i]);
+        ++i;
+      }
+    }
+    children.Append(grid);
+  }
+}
+
+void MainWindow::ApplyPageColumns(double available, double viewport_height) {
+  EnsurePageColumnGrids();
+  int cols = static_cast<int>(available / kMinPageColumnWidth);
+  if (cols < 1) cols = 1;
+  if (cols > kMaxPageColumns) cols = kMaxPageColumns;
+  if (cols == page_columns_ && viewport_height == page_columns_height_) return;
+  page_columns_ = cols;
+  page_columns_height_ = viewport_height;
+  GridLength star;
+  star.Value = 1.0;
+  star.GridUnitType = GridUnitType::Star;
+  const std::vector<Panel> pages = {PageCapture(), PageUac(), PageToast(),
+                                    PageDialog(), PageSettings()};
+  for (auto const& page : pages) {
+    auto grid = page.Children().GetAt(0).as<Grid>();
+    auto children = grid.Children();
+    const int count = static_cast<int>(children.Size());
+    // Never create an empty column: a page with two cards uses two columns.
+    int page_cols = cols;
+    if (count > 0 && count - 1 < page_cols) page_cols = count - 1;
+    if (page_cols < 1) page_cols = 1;
+    if (page_cols > 1 && viewport_height > 0) {
+      /*
+       Prefer one column whenever the stacked page fits the viewport: short
+       pages (a hint card + one form card) look better together than split.
+      */
+      double stacked = 0.0;
+      for (int i = 0; i < count; ++i) {
+        auto item = children.GetAt(i).as<UIElement>();
+        try {
+          item.Measure(winrt::Windows::Foundation::Size{
+              static_cast<float>(available), 100000.0f});
+          stacked += item.DesiredSize().Height;
+        } catch (...) {
+        }
+        stacked += 12.0;
+      }
+      if (stacked <= viewport_height - 8.0) page_cols = 1;
+    }
+    auto definitions = grid.ColumnDefinitions();
+    definitions.Clear();
+    for (int c = 0; c < page_cols; ++c) {
+      ColumnDefinition column;
+      column.Width(star);
+      definitions.Append(column);
+    }
+    // First child is the page header: it always spans the whole width.
+    const int card_rows = count > 1 ? (count - 2 + page_cols) / page_cols : 0;
+    auto rows = grid.RowDefinitions();
+    rows.Clear();
+    for (int r = 0; r < 1 + card_rows; ++r) {
+      RowDefinition row;
+      row.Height(GridLengthHelper::Auto());
+      rows.Append(row);
+    }
+    if (count > 0) {
+      auto header = children.GetAt(0).as<FrameworkElement>();
+      Grid::SetRow(header, 0);
+      Grid::SetColumn(header, 0);
+      Grid::SetColumnSpan(header, page_cols);
+    }
+    for (int i = 1; i < count; ++i) {
+      auto item = children.GetAt(i).as<FrameworkElement>();
+      const int k = i - 1;
+      Grid::SetRow(item, 1 + k / page_cols);
+      Grid::SetColumn(item, k % page_cols);
+      Grid::SetColumnSpan(item, 1);
+    }
+  }
+}
+
+void MainWindow::ApplyAboutColumns(double available) {
+  if (available < kMinCreditColumnWidth) available = kMinCreditColumnWidth;
+  GridLength star;
+  star.Value = 1.0;
+  star.GridUnitType = GridUnitType::Star;
+  const std::vector<Grid> lists = {
+      AboutAuthorsList(), AboutTrailblazersList(), AboutThanksList(),
+      AboutContributorsList()};
+  /*
+   Use one column count for every credit section. Sizing each section by its
+   own widest row made the author/tester/thanks blocks start at different
+   x positions, which looks broken on wide windows.
+  */
+  double widest = kMinCreditColumnWidth;
+  for (auto const& grid : lists) {
+    auto children = grid.Children();
+    for (unsigned int i = 0; i < children.Size(); ++i) {
+      auto item = children.GetAt(i).as<UIElement>();
+      try {
+        item.Measure(winrt::Windows::Foundation::Size{100000.0f, 100000.0f});
+        if (item.DesiredSize().Width > widest)
+          widest = item.DesiredSize().Width;
+      } catch (...) {
+      }
+    }
+  }
+  int cols = static_cast<int>((available + kCreditColumnSpacing) /
+                              (widest + kCreditColumnSpacing));
+  if (cols < 1) cols = 1;
+  if (cols > kMaxCreditColumns) cols = kMaxCreditColumns;
+  for (auto const& grid : lists) {
+    auto definitions = grid.ColumnDefinitions();
+    definitions.Clear();
+    for (int c = 0; c < cols; ++c) {
+      ColumnDefinition column;
+      column.Width(star);
+      definitions.Append(column);
+    }
+    auto children = grid.Children();
+    const int count = static_cast<int>(children.Size());
+    auto rows = grid.RowDefinitions();
+    rows.Clear();
+    for (int r = 0; r < (count + cols - 1) / cols; ++r) {
+      RowDefinition row;
+      row.Height(GridLengthHelper::Auto());
+      rows.Append(row);
+    }
+    for (int i = 0; i < count; ++i) {
+      auto item = children.GetAt(i).as<FrameworkElement>();
+      item.VerticalAlignment(VerticalAlignment::Top);
+      item.HorizontalAlignment(HorizontalAlignment::Left);
+      Grid::SetRow(item, i / cols);
+      Grid::SetColumn(item, i % cols);
+    }
+  }
+}
+
 void MainWindow::OnContentScrollSizeChanged(
     winrt::Windows::Foundation::IInspectable const&,
     winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&) {
   const double available = ContentScroll().ViewportHeight() - 32.0;
   PageAbout().MinHeight(available > 0 ? available : 0.0);
+  ApplyPageColumns(ContentScroll().ViewportWidth() - 48.0,
+                   ContentScroll().ViewportHeight());
+  ApplyAboutColumns(ContentScroll().ViewportWidth() - 128.0);
 }
 
 void MainWindow::NavView_SelectionChanged(
@@ -3972,18 +4330,35 @@ void MainWindow::SetAnimatedEnabled(Control const& control, bool enabled) {
 }
 
 void MainWindow::UpdateUacAdminHint() {
-  SetAnimatedVisibility(UacAdminHint(), cea::UacNeedsElevation());
+  const bool needs_admin = cea::UacNeedsElevation();
+  SetAnimatedVisibility(UacAdminHint(), needs_admin);
+  /*
+   Only the restart button stays usable until CEA runs elevated; every other
+   UAC option is greyed out so the page cannot promise an unusable feature.
+  */
+  SetAnimatedEnabled(UacSignCombo(), !needs_admin);
+  SetAnimatedEnabled(BtnGenerateUac(), !needs_admin);
+  /*
+   The signing hint is a plain TextBlock (no IsEnabled), so dim it explicitly
+   to match the disabled controls around it.
+  */
+  UacHintText().Opacity(needs_admin ? 0.35 : 0.7);
 }
 
 void MainWindow::ApplyUacSignState() {
   UpdateUacAdminHint();
-  const bool sign = ComboSourceIndex(UacSignCombo(),
-                                     UacSignCombo().SelectedIndex()) == 1;
-  SetAnimatedEnabled(UacDisplayNameBox(), sign);
-  SetAnimatedEnabled(UacPublisherBox(), sign);
-  SetAnimatedEnabled(UacIconBox(), sign);
-  SetAnimatedEnabled(BtnBrowseUacIcon(), sign);
-  SetAnimatedEnabled(UacFileNameBox(), !sign);
+  const bool admin = !cea::UacNeedsElevation();
+  const int choice = ComboSourceIndex(UacSignCombo(),
+                                      UacSignCombo().SelectedIndex());
+  const bool sign = choice == 1;
+  /* The blocked refusal only paints the file name, so every other custom
+     field stays grey there; the signed variant is the only one that shows
+     display name, publisher and icon. */
+  SetAnimatedEnabled(UacDisplayNameBox(), admin && sign);
+  SetAnimatedEnabled(UacPublisherBox(), admin && sign);
+  SetAnimatedEnabled(UacIconBox(), admin && sign);
+  SetAnimatedEnabled(BtnBrowseUacIcon(), admin && sign);
+  SetAnimatedEnabled(UacFileNameBox(), admin && !sign);
 }
 
 void MainWindow::OnUacSignChanged(
@@ -3996,8 +4371,10 @@ void MainWindow::OnUacSignChanged(
 
 void MainWindow::OnRestartElevatedClick(
     winrt::Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-  // Restart this front end elevated; the replacement owns the single-instance
-  // mutex as soon as this instance retires.
+  /*
+   Restart this front end elevated; the replacement owns the single-instance
+   mutex as soon as this instance retires.
+  */
   cea::RestartSelfElevated(reinterpret_cast<void*>(AppWindowHandle()),
                            L"Modern", L"uac");
 }
@@ -4011,14 +4388,15 @@ void MainWindow::OnGenerateUacClick(winrt::Windows::Foundation::IInspectable con
   options.icon_path = config_.uac_icon;
   options.icon_index = config_.uac_icon_index;
   options.file_name = config_.uac_file_name;
-  options.sign = config_.uac_signed;
+  options.sign = config_.uac_signed && !config_.uac_blocked_prompt;
+  options.blocked_prompt = config_.uac_blocked_prompt;
   cea::UacSampleResult result;
   if (!cea::GenerateUacSample(options, &result)) {
     SetStatus(result.error.empty()
         ? locale_.Get(cea::keys::kLogErrorUacGenerate) : result.error);
     return;
   }
-  SetStatus(locale_.Get(cea::keys::kLogUacDone) + " " + result.exe_path);
+  SetStatus(locale_.Format(cea::keys::kLogUacDone, result.exe_path));
 }
 
 void MainWindow::OnCardGoCaptureClick(winrt::Windows::Foundation::IInspectable const&,
@@ -4072,7 +4450,8 @@ void MainWindow::OnCaptureNowClick(winrt::Windows::Foundation::IInspectable cons
   void* target = 0;
   if (config_.capture_method == "overlay") {
     target = cea::SelectWindowWithOverlay(
-        reinterpret_cast<void*>(AppWindowHandle()), &diag);
+        config_.keep_cea_visible ? nullptr
+            : reinterpret_cast<void*>(AppWindowHandle()), &diag);
     if (!target) {
       SetStatus(diag.find("cancelled") != std::string::npos
                     ? locale_.Get(cea::keys::kLogOverlayCancel)
@@ -4080,10 +4459,12 @@ void MainWindow::OnCaptureNowClick(winrt::Windows::Foundation::IInspectable cons
       return;
     }
   }
-  if (!target) target = cea::PickCaptureTarget();
+  if (!target) target = cea::PickCaptureTarget(config_.keep_cea_visible);
   cea::WindowShotResult shot;
+  cea::WindowShotOptions shot_options = config_.window_shot;
+  shot_options.include_cea_window = config_.keep_cea_visible;
   const cea::Status s = cea::CaptureWindowVariants(
-      config_.output_dir, config_.output_name, target, config_.window_shot,
+      config_.output_dir, config_.output_name, target, shot_options,
       &shot, &diag);
   if (s.ok && produced.empty()) produced = shot.primary_path;
   SetStatus(s.ok ? locale_.Format(cea::keys::kLogSaved, produced)
@@ -4171,11 +4552,12 @@ void MainWindow::OnPickAppClick(winrt::Windows::Foundation::IInspectable const&,
   const std::string leaf = cea::WideToUtf8(LeafName(selected));
   if (leaf.empty()) return;
   if (ToastSourceBox().Text().empty()) ToastSourceBox().Text(ToHString(leaf));
-  ToastAumidBox().Text(ToHString("CrazyErrorAsseter." + leaf));
+  ToastAumidBox().Text(ToHString(cea::ClampAumid("CrazyErrorAsseter." + leaf)));
   SetIconFollowStyle(false);
   config_.toast.app_path = cea::WideToUtf8(selected);
   ToastIconBox().Text(ToHString(config_.toast.app_path));
   ReadControlsToConfig();
+  SetToastIconHint(false);
 
   std::string diag;
   const cea::Status result = cea::RegisterAppIdentity(config_.toast, &diag);
@@ -4202,28 +4584,33 @@ void MainWindow::OnToastAppListChanged(
                 cea::WideToUtf8(app.name).c_str(),
                 cea::WideToUtf8(app.icon).c_str(), source);
   ToastSourceBox().Text(ToHString(cea::WideToUtf8(app.name)));
-  std::wstring aumid = L"CrazyErrorAsseter.";
-  for (auto ch : app.name) {
-    if (std::iswalnum(ch) || ch == L'_' || ch == L'.' || ch == L'-')
-      aumid += ch;
-    else if (ch <= L' ' && aumid[aumid.size() - 1] != L'_') aumid += L'_';
+  if (!app.aumid.empty()) {
+    ToastAumidBox().Text(
+        ToHString(cea::ClampAumid(cea::WideToUtf8(app.aumid))));
+  } else {
+    std::wstring aumid = L"CrazyErrorAsseter.";
+    for (auto ch : app.name) {
+      if (std::iswalnum(ch) || ch == L'_' || ch == L'.' || ch == L'-')
+        aumid += ch;
+      else if (ch <= L' ' && aumid[aumid.size() - 1] != L'_') aumid += L'_';
+    }
+    if (aumid == L"CrazyErrorAsseter.") aumid += L"App";
+    ToastAumidBox().Text(ToHString(cea::WideToUtf8(aumid)));
   }
-  if (aumid == L"CrazyErrorAsseter.") aumid += L"App";
-  ToastAumidBox().Text(ToHString(cea::WideToUtf8(aumid)));
   const std::string icon = cea::WideToUtf8(app.icon);
   config_.toast.app_path = icon;
   ToastIconBox().Text(ToHString(icon));
-  ToastImage1Box().Text(ToHString(icon));
+  SetToastIconHint(icon.empty());
   SetIconFollowStyle(icon.empty());
-  if (!icon.empty())
-    ToastKind1Combo().SelectedIndex(ComboDisplayIndex(ToastKind1Combo(), 4));
   ReadControlsToConfig();
   RefreshAutoToastXml();
-  std::string diag;
-  const cea::Status result = cea::RegisterAppIdentity(config_.toast, &diag);
-  SetStatus(result.ok
-                ? locale_.Format(cea::keys::kLogAumidRegistered, config_.toast.aumid)
-                : locale_.Format(cea::keys::kLogErrorAumid, diag));
+  if (app.aumid.empty()) {
+    std::string diag;
+    const cea::Status result = cea::RegisterAppIdentity(config_.toast, &diag);
+    SetStatus(result.ok
+                  ? locale_.Format(cea::keys::kLogAumidRegistered, config_.toast.aumid)
+                  : locale_.Format(cea::keys::kLogErrorAumid, diag));
+  }
   ApplyIconFollowPlaceholder();
 }
 
@@ -4268,6 +4655,7 @@ void MainWindow::OnBrowseIconClick(winrt::Windows::Foundation::IInspectable cons
   SetIconFollowStyle(false);
   ToastIconBox().Text(ToHString(cea::MakeIconSpec(path, index)));
   ReadControlsToConfig();
+  SetToastIconHint(false);
 }
 
 void MainWindow::OnBrowseTitleIconClick(
@@ -4299,6 +4687,7 @@ void MainWindow::OnUseAppIconClick(winrt::Windows::Foundation::IInspectable cons
     std::string diag;
     cea::RegisterAppIdentity(config_.toast, &diag);
     ApplyIconFollowPlaceholder();
+    SetToastIconHint(false);
   }
 }
 
@@ -4349,11 +4738,16 @@ void MainWindow::OnPreviewToastClick(winrt::Windows::Foundation::IInspectable co
                                      RoutedEventArgs const&) {
   ReadControlsToConfig();
   std::string diag;
-  cea::UnregisterUserAppIdentities(&diag);
+  /*
+   AppUserModelId registrations must already exist before the first toast;
+   cleaning them here invalidates the shell cache and drops the first show.
+  */
   cea::ToastRegions regions = EffectiveToastRegions(config_, locale_);
-  // Windows caches DisplayName/IconUri per AUMID for the whole session; even
-  // deleting the registry key does not refresh it. Derive a fresh id from the
-  // chosen base so every generation gets the current source name and icon.
+  /*
+   Windows caches DisplayName/IconUri per AUMID for the whole session; even
+   deleting the registry key does not refresh it. Derive a fresh id from the
+   chosen base so every generation gets the current source name and icon.
+  */
   static const std::string kPrefix = "CrazyErrorAsseter.";
   std::string base = regions.aumid;
   if (base.compare(0, kPrefix.size(), kPrefix) == 0)
@@ -4363,7 +4757,13 @@ void MainWindow::OnPreviewToastClick(winrt::Windows::Foundation::IInspectable co
   if (base.empty()) base = "App";
   if (base.size() > 48) base.resize(48);
   const std::string fresh = cea::NextUserToastAumid();
-  regions.aumid = kPrefix + base + "." + fresh.substr(kPrefix.size());
+  const std::string suffix = fresh.substr(kPrefix.size());
+  const std::size_t fixed = kPrefix.size() + 1 + suffix.size();
+  const std::size_t budget =
+      fixed < cea::kMaxAumidLength ? cea::kMaxAumidLength - fixed : 1;
+  if (base.size() > budget) base.resize(budget);
+  if (base.empty()) base = "App";
+  regions.aumid = cea::ClampAumid(kPrefix + base + "." + suffix);
   config_.toast.aumid = regions.aumid;
   ToastAumidBox().Text(ToHString(regions.aumid));
   cea::DiagLogf("TOAST", "preview aumid=%s source=%s icon=%s",
@@ -4393,6 +4793,15 @@ void MainWindow::OnPreviewToastClick(winrt::Windows::Foundation::IInspectable co
     auto notifier =
         winrt::Windows::UI::Notifications::ToastNotificationManager::CreateToastNotifier(
             ToHString(regions.aumid));
+    for (int attempt = 0; attempt < 2 &&
+         notifier.Setting() !=
+             winrt::Windows::UI::Notifications::NotificationSetting::Enabled;
+         ++attempt) {
+      cea::NotifyIdentityChanged();
+      notifier =
+          winrt::Windows::UI::Notifications::ToastNotificationManager::CreateToastNotifier(
+              ToHString(regions.aumid));
+    }
     if (notifier.Setting() !=
         winrt::Windows::UI::Notifications::NotificationSetting::Enabled) {
       AppendLog(locale_.Get(cea::keys::kLogErrorToastUnavailable));
@@ -4412,7 +4821,10 @@ void MainWindow::OnPreviewToastClick(winrt::Windows::Foundation::IInspectable co
       SetStatus(locale_.Get(cea::keys::kLogErrorGeneric));
     }
   }
-  cea::ScheduleUserIdentityCleanup();
+  /*
+   Registrations stay alive for the session; startup maintenance and exit
+   clean them so a just-created identity is never deleted before its toast.
+  */
 }
 
 void MainWindow::OnLoadToastXmlClick(
@@ -4443,8 +4855,10 @@ void MainWindow::AttachToastLiveEvents() {
   auto refresh = [this]() {
     if (initializing_ || suppress_events_) return;
     ReadControlsToConfig();
-    // The shell caches DisplayName/IconUri per AUMID, so identity registration
-    // happens once on Preview with a fresh id, not on every keystroke.
+    /*
+     The shell caches DisplayName/IconUri per AUMID, so identity registration
+     happens once on Preview with a fresh id, not on every keystroke.
+    */
     RefreshAutoToastXml();
   };
   std::function<void(DependencyObject const&)> walk =
@@ -4800,7 +5214,9 @@ winrt::Windows::Foundation::IAsyncAction MainWindow::ShowInAppDialog() {
       ? locale_.Get(cea::keys::kDialogContent) : config_.dialog_content;
   if (config_.dialog_show_title) dialog.Title(box_value(ToHString(title)));
   StackPanel panel;
-  panel.Spacing(8);
+  const int visible_text = (config_.dialog_show_instruction ? 1 : 0) +
+                           (config_.dialog_show_content ? 1 : 0);
+  panel.Spacing(visible_text > 1 ? 8 : 0);
   TextBlock inst;
   inst.Text(ToHString(instruction));
   inst.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
@@ -4810,7 +5226,7 @@ winrt::Windows::Foundation::IAsyncAction MainWindow::ShowInAppDialog() {
   content.TextWrapping(TextWrapping::Wrap);
   if (config_.dialog_show_instruction) panel.Children().Append(inst);
   if (config_.dialog_show_content) panel.Children().Append(content);
-  dialog.Content(panel);
+  if (visible_text > 0) dialog.Content(panel);
   auto labels = ButtonLabels();
   if (!labels.empty()) dialog.PrimaryButtonText(ToHString(labels[0]));
   if (labels.size() > 1) dialog.CloseButtonText(ToHString(labels[1]));
@@ -4832,15 +5248,21 @@ void MainWindow::ShowStandaloneDialog() {
   root.RequestedTheme(RootGrid().RequestedTheme());
   root.Background(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(
       255, 32, 32, 32)));
-  root.Padding(Thickness(20, 16, 20, 16));
-  root.RowSpacing(14);
-  root.RowDefinitions().Append(RowDefinition());
+  const int visible_text = (config_.dialog_show_instruction ? 1 : 0) +
+                           (config_.dialog_show_content ? 1 : 0);
+  const double pad_x = 20;
+  const double pad_y = visible_text > 0 ? 16 : 12;
+  root.Padding(Thickness(pad_x, pad_y, pad_x, pad_y));
+  root.RowSpacing(visible_text > 0 ? 14 : 0);
+  RowDefinition text_row;
+  text_row.Height(GridLengthHelper::Auto());
+  root.RowDefinitions().Append(text_row);
   RowDefinition button_row;
   button_row.Height(GridLengthHelper::Auto());
   root.RowDefinitions().Append(button_row);
 
   StackPanel text;
-  text.Spacing(8);
+  text.Spacing(visible_text > 1 ? 8 : 0);
   TextBlock inst;
   inst.Text(ToHString(config_.dialog_instruction.empty()
       ? locale_.Get(cea::keys::kDialogInstruction) : config_.dialog_instruction));
@@ -4881,18 +5303,29 @@ void MainWindow::ShowStandaloneDialog() {
                                  config_.dialog_show_titlebar);
   presenter.IsResizable(false);
 
-  root.Measure(winrt::Windows::Foundation::Size(4096, 4096));
-  const auto desired = root.DesiredSize();
-  int width_dip = static_cast<int>(desired.Width) + 16;
-  int height_dip = static_cast<int>(desired.Height) + 16;
-  if (width_dip < 320) width_dip = 320;
-  if (width_dip > 720) width_dip = 720;
-  if (height_dip < 130) height_dip = 130;
-  if (height_dip > 520) height_dip = 520;
   HDC dc = ::GetDC(0);
   const int dpi = dc ? ::GetDeviceCaps(dc, LOGPIXELSX) : 96;
   if (dc) ::ReleaseDC(0, dc);
   const int scale = dpi > 0 ? dpi : 96;
+  RECT work = {0, 0, 0, 0};
+  ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+  const int screen_dip = work.bottom > work.top
+      ? ::MulDiv(work.bottom - work.top, 96, scale) : 720;
+
+  root.Measure(winrt::Windows::Foundation::Size(4096, 4096));
+  int width_dip = static_cast<int>(root.DesiredSize().Width) + 2;
+  if (width_dip < 320) width_dip = 320;
+  if (width_dip > 720) width_dip = 720;
+  root.Measure(winrt::Windows::Foundation::Size(
+      static_cast<float>(width_dip), 4096));
+  int height_dip = static_cast<int>(root.DesiredSize().Height) + 2;
+  if (config_.dialog_show_titlebar) height_dip += 32;
+  const int min_height = visible_text > 0 ? 110 : 72;
+  int max_height = screen_dip - 16;
+  if (max_height > 900) max_height = 900;
+  if (max_height < min_height) max_height = min_height;
+  if (height_dip < min_height) height_dip = min_height;
+  if (height_dip > max_height) height_dip = max_height;
   winrt::Windows::Graphics::SizeInt32 size;
   size.Width = ::MulDiv(width_dip, scale, 96);
   size.Height = ::MulDiv(height_dip, scale, 96);

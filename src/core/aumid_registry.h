@@ -4,13 +4,21 @@
 #include "status.h"
 #include "toast_xml.h"
 
+#include <cstddef>
 #include <string>
 
 namespace cea {
 
+// AppUserModelIDs are limited to 128 characters and cannot contain spaces.
+constexpr std::size_t kMaxAumidLength = 128;
 
 extern const char* const kCaptureNotificationAumid;
 extern const char* const kUserAumidPrefix;
+
+std::string ClampAumid(const std::string& value);
+
+// Flush the shell's AppUserModelId cache after a registration is written.
+void NotifyIdentityChanged();
 
 Status RegisterAppIdentity(const ToastRegions& regions, std::string* diagnostic);
 

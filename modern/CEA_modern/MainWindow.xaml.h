@@ -182,6 +182,9 @@ struct MainWindow : MainWindowT<MainWindow> {
   void OnTargetChanged(
       winrt::Windows::Foundation::IInspectable const&,
       winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+  void OnToastIconHintCloseClick(
+      winrt::Windows::Foundation::IInspectable const&,
+      winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
  private:
   void ShowPageTag(winrt::hstring const& tag);
@@ -222,6 +225,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   void RebuildDialogButtonList();
   std::vector<std::string> ButtonLabels();
   void ApplyCaptureTargetVisibility();
+  void ApplyToastOptionVisibility();
+  void SetToastIconHint(bool show);
   void ApplyIconIndexVisibility();
   void AttachResetButtons();
   winrt::hstring DefaultTextFor(Microsoft::UI::Xaml::Controls::TextBox const& box);
@@ -242,7 +247,7 @@ struct MainWindow : MainWindowT<MainWindow> {
   void SyncHotkeyControls();
   std::string BuildHotkeyFromControls();
   void FillCreditPanel(
-      Microsoft::UI::Xaml::Controls::StackPanel const& panel,
+      Microsoft::UI::Xaml::Controls::Grid const& panel,
       std::string const& yaml_file);
   void SyncControlsFromConfig();
   void ReadControlsToConfig();
@@ -250,6 +255,9 @@ struct MainWindow : MainWindowT<MainWindow> {
   void SetStatus(std::string const& utf8);
   void AppendLog(std::string const& utf8);
   void ApplyLogVisibility();
+  void EnsurePageColumnGrids();
+  void ApplyPageColumns(double available, double viewport_height);
+  void ApplyAboutColumns(double available);
   void ShowCaptureNotification(std::string const& produced);
   void AutoFillComposeOutput();
   bool LoadLanguage(std::string const& lang);
@@ -277,6 +285,8 @@ struct MainWindow : MainWindowT<MainWindow> {
   bool suppress_events_ = false;
   bool name_hint_desktop_ = false;
   winrt::Windows::Foundation::IInspectable last_nav_item_{nullptr};
+  int page_columns_ = 0;
+  double page_columns_height_ = 0.0;
   int dialog_mode_index_ = 0;
   int dialog_bar_index_ = 1;
   int dialog_api_index_ = 0;

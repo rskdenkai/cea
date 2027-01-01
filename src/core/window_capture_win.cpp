@@ -5,6 +5,7 @@
 #include "dynamic_library.h"
 #include "image_buffer.h"
 #include "png_writer.h"
+#include "screen_grab.h"
 #include "text_io.h"
 #include "ui_keys.h"
 #include "win_text.h"
@@ -74,33 +75,6 @@ unsigned int WindowDpi(HWND hwnd) {
   return dpi < 96 ? 96 : dpi;
 }
 
-// An explicit 32bpp top-down DIB section avoids depth conversion that yields black frames on Win2000 16/24bpp drivers.
-BITMAPINFO MakeDibInfo(int width, int height) {
-  BITMAPINFO bi;
-  ZeroMemory(&bi, sizeof(bi));
-  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bi.bmiHeader.biWidth = width;
-  bi.bmiHeader.biHeight = -height;
-  bi.bmiHeader.biPlanes = 1;
-  bi.bmiHeader.biBitCount = 32;
-  bi.bmiHeader.biCompression = BI_RGB;
-  return bi;
-}
-
-bool DibBitsToRgba(const void* bits, int width, int height, RgbaImage* out) {
-  if (!bits || !out) return false;
-  const unsigned char* bgra = static_cast<const unsigned char*>(bits);
-  *out = RgbaImage(static_cast<unsigned int>(width),
-                   static_cast<unsigned int>(height));
-  for (std::size_t i = 0; i < out->pixels.size(); i += 4) {
-    out->pixels[i] = bgra[i + 2];
-    out->pixels[i + 1] = bgra[i + 1];
-    out->pixels[i + 2] = bgra[i];
-    out->pixels[i + 3] = 255;
-  }
-  return true;
-}
-
 bool BitmapToRgba(HDC mem, HBITMAP bitmap, int width, int height,
                   RgbaImage* out) {
   BITMAPINFO bi;
@@ -131,26 +105,7 @@ bool GrabScreenRect(int x, int y, int width, int height, RgbaImage* out) {
   if (width <= 0 || height <= 0) return false;
   HDC screen = ::CreateDCW(L"DISPLAY", 0, 0, 0);
   if (!screen) return false;
-  HDC mem = ::CreateCompatibleDC(screen);
-  BITMAPINFO bi = MakeDibInfo(width, height);
-  void* bits = 0;
-  HBITMAP bitmap = mem
-      ? ::CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, 0, 0) : 0;
-  if (!mem || !bitmap || !bits) {
-    if (mem) ::DeleteDC(mem);
-    if (bitmap) ::DeleteObject(bitmap);
-    ::DeleteDC(screen);
-    return false;
-  }
-  HGDIOBJ old = ::SelectObject(mem, bitmap);
-  BOOL ok = ::BitBlt(mem, 0, 0, width, height, screen, x, y,
-                     kCaptureBlt | SRCCOPY) != FALSE;
-  // CAPTUREBLT may fail on early drivers; retry with SRCCOPY.
-  if (!ok) ok = ::BitBlt(mem, 0, 0, width, height, screen, x, y, SRCCOPY);
-  const bool copied = ok && DibBitsToRgba(bits, width, height, out);
-  ::SelectObject(mem, old);
-  ::DeleteObject(bitmap);
-  ::DeleteDC(mem);
+  const bool copied = GrabRectToRgba(screen, x, y, width, height, true, out);
   ::DeleteDC(screen);
   return copied;
 }
@@ -225,12 +180,12 @@ bool GrabWindow(HWND hwnd, int width, int height, int origin_x, int origin_y,
   HDC screen = ::GetDC(0);
   if (!screen) return false;
   HDC mem = ::CreateCompatibleDC(screen);
-  BITMAPINFO bi = MakeDibInfo(width, height);
   void* bits = 0;
-  HBITMAP bitmap = mem
-      ? ::CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, 0, 0) : 0;
+  HBITMAP bitmap = 0;
+  const bool made = mem &&
+      CreateGrabBitmap(screen, width, height, &bitmap, &bits);
   ::ReleaseDC(0, screen);
-  if (!mem || !bitmap || !bits) {
+  if (!made) {
     if (mem) ::DeleteDC(mem);
     if (bitmap) ::DeleteObject(bitmap);
     return false;
@@ -249,7 +204,7 @@ bool GrabWindow(HWND hwnd, int width, int height, int origin_x, int origin_y,
     ::DeleteDC(mem);
     return false;
   }
-  const bool copied = DibBitsToRgba(bits, width, height, out);
+  const bool copied = GrabBitmapToRgba(mem, bitmap, bits, width, height, out);
   ::DeleteObject(bitmap);
   ::DeleteDC(mem);
   return copied;
@@ -311,18 +266,92 @@ void BringToFront(HWND hwnd) {
   }
 }
 
-void RefreshBackdrop(HWND backdrop) {
+void RefreshBackdrop(HWND backdrop, unsigned int settle_ms = 40) {
   ::InvalidateRect(backdrop, 0, FALSE);
   ::UpdateWindow(backdrop);
-  ::Sleep(40);
+  ::Sleep(settle_ms);
+}
+
+/* The shell fades balloons and toasts by lowering the layered-window alpha.
+   Pin it to opaque while the two mattes are grabbed, then restore it; a shell
+   that fades with UpdateLayeredWindow instead is handled by
+   RestoreFadeOpacity() on the reconstructed image. */
+struct LayeredAlphaGuard {
+  HWND hwnd;
+  bool changed;
+  COLORREF key;
+  BYTE alpha;
+  DWORD flags;
+
+  LayeredAlphaGuard()
+      : hwnd(0), changed(false), key(0), alpha(255), flags(0) {}
+  void Freeze(HWND target) {
+    if (!target) return;
+    const DWORD ex = static_cast<DWORD>(::GetWindowLongW(target, GWL_EXSTYLE));
+    if (!(ex & WS_EX_LAYERED)) return;
+    COLORREF key_value = 0;
+    BYTE value = 0;
+    DWORD style = 0;
+    if (!::GetLayeredWindowAttributes(target, &key_value, &value, &style))
+      return;
+    if (!(style & LWA_ALPHA) || value >= 255) return;
+    if (!::SetLayeredWindowAttributes(target, key_value, 255, style)) return;
+    hwnd = target;
+    key = key_value;
+    alpha = value;
+    flags = style;
+    changed = true;
+  }
+  ~LayeredAlphaGuard() {
+    if (changed && ::IsWindow(hwnd))
+      ::SetLayeredWindowAttributes(hwnd, key, alpha, flags);
+  }
+};
+
+/* Estimate the shell fade coefficient from the dominant alpha plateau and
+   divide every alpha by it: a fading balloon becomes opaque again while its
+   shadow stays soft. The RGB channels are already un-premultiplied by
+   DifferentiateAlpha(). */
+void RestoreFadeOpacity(RgbaImage* image, std::string* diagnostic) {
+  if (!image || image->Empty()) return;
+  unsigned int bins[256];
+  for (int i = 0; i < 256; ++i) bins[i] = 0;
+  unsigned int visible = 0;
+  for (std::size_t i = 3; i < image->pixels.size(); i += 4) {
+    const unsigned char a = image->pixels[i];
+    if (a < 24) continue;
+    ++bins[a];
+    ++visible;
+  }
+  if (visible == 0) return;
+  unsigned int peak = 0;
+  unsigned int peak_count = 0;
+  for (int a = 64; a < 255; ++a) {
+    if (bins[a] > peak_count) {
+      peak_count = bins[a];
+      peak = static_cast<unsigned int>(a);
+    }
+  }
+  if (peak < 96 || peak_count < visible / 20) return;
+  const double fade = peak / 255.0;
+  if (fade >= 0.97) return;
+  for (std::size_t i = 3; i < image->pixels.size(); i += 4) {
+    const int restored =
+        static_cast<int>(image->pixels[i] / fade + 0.5);
+    image->pixels[i] =
+        restored > 255 ? 255 : static_cast<unsigned char>(restored);
+  }
+  Note(diagnostic, "faded notification opacity restored");
 }
 
 struct TaskbarEraseContext {
   const RECT* area;
   RgbaImage* image;
+  const RECT* keep;
 };
 
-void EraseRectFromImage(const RECT& area, const RECT& rect, RgbaImage* image) {
+void EraseRectFromImage(const RECT& area, const RECT& rect, RgbaImage* image,
+                        const RECT* keep) {
   if (!image || image->Empty() || rect.right <= rect.left ||
       rect.bottom <= rect.top) return;
   const int ax0 = rect.left > area.left ? rect.left : area.left;
@@ -336,6 +365,13 @@ void EraseRectFromImage(const RECT& area, const RECT& rect, RgbaImage* image) {
     if (y < 0 || y >= static_cast<int>(image->height)) continue;
     for (int x = x0; x < x1; ++x) {
       if (x < 0 || x >= static_cast<int>(image->width)) continue;
+      /* A balloon's tail can overlap the tray; keep pixels that belong to
+         the notification window itself. */
+      if (keep) {
+        const int sx = x + area.left, sy = y + area.top;
+        if (sx >= keep->left && sx < keep->right &&
+            sy >= keep->top && sy < keep->bottom) continue;
+      }
       unsigned char* px = image->At(static_cast<unsigned int>(x),
                                    static_cast<unsigned int>(y));
       px[0] = px[1] = px[2] = px[3] = 0;
@@ -352,36 +388,63 @@ BOOL CALLBACK EraseTaskbarEnum(HWND hwnd, LPARAM param) {
   RECT r = {0, 0, 0, 0};
   if (!::GetWindowRect(hwnd, &r)) return TRUE;
   TaskbarEraseContext* ctx = reinterpret_cast<TaskbarEraseContext*>(param);
-  EraseRectFromImage(*ctx->area, r, ctx->image);
+  EraseRectFromImage(*ctx->area, r, ctx->image, ctx->keep);
   return TRUE;
 }
 
-void EraseTaskbarPixels(const RECT& area, RgbaImage* image) {
+void EraseTaskbarPixels(const RECT& area, RgbaImage* image,
+                        const RECT* keep = 0) {
   if (!image || image->Empty()) return;
-  TaskbarEraseContext ctx = {&area, image};
+  TaskbarEraseContext ctx = {&area, image, keep};
   ::EnumWindows(EraseTaskbarEnum, reinterpret_cast<LPARAM>(&ctx));
 }
 
-bool CaptureTransparent(HWND backdrop, const RECT& region,
-                        RgbaImage* out, std::string* diagnostic) {
+bool CaptureTransparent(HWND backdrop, const RECT& region, HWND target,
+                        bool transient, RgbaImage* out,
+                        std::string* diagnostic) {
   const int width = region.right - region.left;
   const int height = region.bottom - region.top;
+  const unsigned int settle = transient ? 10 : 40;
+  LayeredAlphaGuard fade_guard;
+  if (transient) fade_guard.Freeze(target);
   g_backdrop_color = RGB(255, 255, 255);
-  RefreshBackdrop(backdrop);
+  RefreshBackdrop(backdrop, settle);
   RgbaImage white;
   if (!GrabScreenRect(region.left, region.top, width, height, &white)) {
     Note(diagnostic, "white backdrop screen grab failed");
     return false;
   }
   g_backdrop_color = RGB(0, 0, 0);
-  RefreshBackdrop(backdrop);
+  RefreshBackdrop(backdrop, settle);
   RgbaImage black;
   if (!GrabScreenRect(region.left, region.top, width, height, &black)) {
     Note(diagnostic, "black backdrop screen grab failed");
     return false;
   }
+  if (transient) {
+    /* A fading notification changes between the two mattes; a third white
+       exposure lets us interpolate the state at the black exposure. */
+    g_backdrop_color = RGB(255, 255, 255);
+    RefreshBackdrop(backdrop, settle);
+    RgbaImage white_again;
+    if (GrabScreenRect(region.left, region.top, width, height,
+                       &white_again) &&
+        white_again.pixels.size() == white.pixels.size()) {
+      for (std::size_t i = 0; i < white.pixels.size(); ++i) {
+        white.pixels[i] = static_cast<unsigned char>(
+            (static_cast<unsigned int>(white.pixels[i]) +
+             white_again.pixels[i] + 1) / 2);
+      }
+    }
+  }
   const bool ok = DifferentiateAlpha(white, black, out).ok;
-  if (ok) EraseTaskbarPixels(region, out);
+  if (ok) {
+    RECT target_bounds = {0, 0, 0, 0};
+    const bool keep_bounds =
+        transient && GetWindowBounds(target, &target_bounds);
+    EraseTaskbarPixels(region, out, keep_bounds ? &target_bounds : 0);
+    if (transient) RestoreFadeOpacity(out, diagnostic);
+  }
   return ok;
 }
 
@@ -394,22 +457,66 @@ double OpaqueRatio(const RgbaImage& image) {
   return static_cast<double>(opaque) / (image.pixels.size() / 4);
 }
 
-// A same-process / owned dialog can defeat dual-backdrop matting; grab the region straight from the screen onto a transparent canvas first.
-// PrintWindow is a worse fallback here (dialogs often render only the frame through WM_PRINT). Keep this order.
+/*
+ A same-process / owned dialog can defeat dual-backdrop matting; keep the solid
+ backdrop in place so an animated wallpaper (Wallpaper Engine) cannot leak into
+ the direct grab, then matte the two exposures to recover alpha.
+*/
 bool GrabTargetRegion(HWND backdrop, HWND focus_stealer,
-                      const RECT& region, const RECT& bounds,
-                      RgbaImage* out, std::string* diagnostic) {
+                      const RECT& region, const RECT& bounds, HWND target,
+                      bool transient, RgbaImage* out,
+                      std::string* diagnostic) {
+  LayeredAlphaGuard fade_guard;
+  if (transient) fade_guard.Freeze(target);
+  const unsigned int settle = transient ? 10 : 40;
   const int rw = region.right - region.left;
   const int rh = region.bottom - region.top;
   const int w = bounds.right - bounds.left;
   const int h = bounds.bottom - bounds.top;
   if (rw <= 0 || rh <= 0 || w <= 0 || h <= 0) return false;
   if (focus_stealer) ::ShowWindow(focus_stealer, SW_HIDE);
-  if (backdrop) ::ShowWindow(backdrop, SW_HIDE);
+  if (backdrop) ::ShowWindow(backdrop, SW_SHOWNOACTIVATE);
   ::GdiFlush();
-  ::Sleep(60);
+  ::Sleep(settle);
+
+  RgbaImage white;
+  RgbaImage black;
+  bool matte = false;
+  if (backdrop) {
+    g_backdrop_color = RGB(255, 255, 255);
+    RefreshBackdrop(backdrop, settle);
+    matte = GrabScreenRect(bounds.left, bounds.top, w, h, &white);
+    g_backdrop_color = RGB(0, 0, 0);
+    RefreshBackdrop(backdrop, settle);
+    if (matte) matte = GrabScreenRect(bounds.left, bounds.top, w, h, &black);
+    if (matte && transient) {
+      g_backdrop_color = RGB(255, 255, 255);
+      RefreshBackdrop(backdrop, settle);
+      RgbaImage white_again;
+      if (GrabScreenRect(bounds.left, bounds.top, w, h, &white_again) &&
+          white_again.pixels.size() == white.pixels.size()) {
+        for (std::size_t i = 0; i < white.pixels.size(); ++i) {
+          white.pixels[i] = static_cast<unsigned char>(
+              (static_cast<unsigned int>(white.pixels[i]) +
+               white_again.pixels[i] + 1) / 2);
+        }
+      }
+    }
+  }
+  RgbaImage diff;
+  if (matte && DifferentiateAlpha(white, black, &diff).ok &&
+      OpaqueRatio(diff) >= 0.02) {
+    if (transient) RestoreFadeOpacity(&diff, diagnostic);
+    matte = true;
+  } else matte = false;
+
   RgbaImage shot;
-  if (!GrabScreenRect(bounds.left, bounds.top, w, h, &shot)) {
+  if (!matte) {
+    if (backdrop) ::ShowWindow(backdrop, SW_HIDE);
+    ::GdiFlush();
+    ::Sleep(settle);
+  }
+  if (!matte && !GrabScreenRect(bounds.left, bounds.top, w, h, &shot)) {
     Note(diagnostic, "direct screen grab failed");
     return false;
   }
@@ -417,21 +524,20 @@ bool GrabTargetRegion(HWND backdrop, HWND focus_stealer,
                    static_cast<unsigned int>(rh));
   const int ox = bounds.left - region.left;
   const int oy = bounds.top - region.top;
+  const RgbaImage& src = matte ? diff : shot;
   for (int y = 0; y < h; ++y) {
     const int dy = oy + y;
     if (dy < 0 || dy >= rh) continue;
     for (int x = 0; x < w; ++x) {
       const int dx = ox + x;
       if (dx < 0 || dx >= rw) continue;
-      const std::size_t src =
-          (static_cast<std::size_t>(y) * w + x) * 4;
-      const std::size_t dst =
-          (static_cast<std::size_t>(dy) * rw + dx) * 4;
-      for (int c = 0; c < 4; ++c) out->pixels[dst + c] = shot.pixels[src + c];
+      const std::size_t s = (static_cast<std::size_t>(y) * w + x) * 4;
+      const std::size_t d = (static_cast<std::size_t>(dy) * rw + dx) * 4;
+      for (int c = 0; c < 4; ++c) out->pixels[d + c] = src.pixels[s + c];
     }
   }
-  EraseTaskbarPixels(region, out);
-  Note(diagnostic, "direct screen grab used");
+  EraseTaskbarPixels(region, out, transient ? &bounds : 0);
+  Note(diagnostic, matte ? "matte screen grab used" : "direct screen grab used");
   return true;
 }
 
@@ -699,46 +805,156 @@ bool IsOwnWindow(HWND hwnd) {
   return pid == ::GetCurrentProcessId();
 }
 
-bool IsCaptureHelper(HWND hwnd) {
-  wchar_t cls[128] = {0};
-  ::GetClassNameW(hwnd, cls, 128);
+bool IsBalloonWindowClass(const wchar_t* name) {
+  /* Win10 uses CoreWindow, Win11 22H2+ draws notifications in a
+     composition bridge; both are top-level tool windows without a caption. */
+  static const wchar_t* const kBalloon[] = {
+      L"tooltips_class32", L"Shell_NotificationWindow",
+      L"Windows.UI.Core.CoreWindow",
+      L"Windows.UI.Composition.DesktopWindowContentBridge"};
+  for (std::size_t i = 0; i < sizeof(kBalloon) / sizeof(kBalloon[0]); ++i) {
+    if (::lstrcmpW(name, kBalloon[i]) == 0) return true;
+  }
+  wchar_t lower[128] = {0};
+  for (int i = 0; i < 127 && name[i]; ++i) {
+    lower[i] = (name[i] >= L'A' && name[i] <= L'Z')
+        ? static_cast<wchar_t>(name[i] + L'a' - L'A') : name[i];
+  }
+  return ::wcsstr(lower, L"balloon") != 0 ||
+         ::wcsstr(lower, L"toast") != 0;
+}
+
+bool IsCaptureHelperClass(const wchar_t* name, bool allow_cea) {
   static const wchar_t* const kSkip[] = {
-      L"CEA_MainWindow_W", L"CEA_MainWindow_R",
-      L"WinUIDesktopWin32WindowClass", kBackdropClass, kFocusClass,
+      kBackdropClass, kFocusClass,
       L"CEA_OverlaySelect_W", L"CEA_DesktopIconTrayHost",
       L"CEA_DesktopBackdrop_W", L"CEA_BalloonHost"};
   for (std::size_t i = 0; i < sizeof(kSkip) / sizeof(kSkip[0]); ++i) {
-    if (::wcscmp(cls, kSkip[i]) == 0) return true;
+    if (::wcscmp(name, kSkip[i]) == 0) return true;
+  }
+  if (allow_cea) return false;
+  static const wchar_t* const kOwn[] = {
+      L"CEA_MainWindow_W", L"CEA_MainWindow_R",
+      L"WinUIDesktopWin32WindowClass"};
+  for (std::size_t i = 0; i < sizeof(kOwn) / sizeof(kOwn[0]); ++i) {
+    if (::wcscmp(name, kOwn[i]) == 0) return true;
   }
   return false;
 }
 
-bool IsCapturable(HWND hwnd) {
+bool IsCapturable(HWND hwnd, bool allow_cea) {
   if (!hwnd || !::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) return false;
-  if (IsCaptureHelper(hwnd)) return false;
-  if (::GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return false;
+  wchar_t cls[128] = {0};
+  ::GetClassNameW(hwnd, cls, 128);
+  const bool balloon = IsBalloonWindowClass(cls);
+  if (IsCaptureHelperClass(cls, allow_cea)) return false;
+  if (!balloon &&
+      (::GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return false;
   RECT r = {0, 0, 0, 0};
-  if (!::GetWindowRect(hwnd, &r) || r.right - r.left < 32 ||
-      r.bottom - r.top < 32) return false;
-  return true;
+  if (!::GetWindowRect(hwnd, &r)) return false;
+  const int minimum = balloon ? 48 : 32;
+  return r.right - r.left >= minimum && r.bottom - r.top >= minimum;
 }
 
 struct CaptureSearch {
   HWND found;
+  bool allow_cea;
+  bool balloon_only;
+  bool require_title;
+  int score;
 };
+
+bool IsShellToastProcess(const std::string& process) {
+  return process == "shellexperiencehost.exe" ||
+         process == "actioncenterserver.exe" ||
+         process == "notificationcontroller.exe" ||
+         process == "explorer.exe" || process == "shellhost.exe";
+}
+
+/* Prefer a real notification surface over the many always-present tooltip
+   windows, and over a full-screen UWP CoreWindow belonging to an app. */
+int BalloonScore(HWND hwnd, const wchar_t* cls, const RECT& r) {
+  const int w = r.right - r.left;
+  const int h = r.bottom - r.top;
+  const std::string process = ProcessNameForWindow(reinterpret_cast<void*>(hwnd));
+  const bool composition =
+      ::lstrcmpW(cls, L"Windows.UI.Composition.DesktopWindowContentBridge") == 0;
+  const bool core = ::lstrcmpW(cls, L"Windows.UI.Core.CoreWindow") == 0;
+  const bool shell_notification =
+      ::lstrcmpW(cls, L"Shell_NotificationWindow") == 0;
+  int score = 0;
+  if (composition || shell_notification) score += 600;
+  else if (core && IsShellToastProcess(process)) score += 500;
+  else if (core) score -= 200;
+  else score += 100;
+  if (w >= 160 && w <= 1200 && h >= 48 && h <= 700) score += 200;
+  if (w > 1600 || h > 1000) score -= 600;
+  const int sw = ::GetSystemMetrics(SM_CXSCREEN);
+  const int sh = ::GetSystemMetrics(SM_CYSCREEN);
+  if (r.right >= sw - 40 || r.bottom >= sh - 40 || r.left <= 40) score += 60;
+  if (::GetWindowTextLengthW(hwnd) > 0) score += 20;
+  return score;
+}
+
+struct OwnWindowGuard {
+  std::vector<HWND> windows;
+  ~OwnWindowGuard() {
+    for (std::size_t i = 0; i < windows.size(); ++i) {
+      if (::IsWindow(windows[i])) ::ShowWindow(windows[i], SW_SHOWNA);
+    }
+  }
+};
+
+BOOL CALLBACK HideCeaEnum(HWND hwnd, LPARAM data) {
+  wchar_t cls[128] = {0};
+  ::GetClassNameW(hwnd, cls, 128);
+  if (::wcscmp(cls, L"CEA_MainWindow_W") != 0 &&
+      ::wcscmp(cls, L"CEA_MainWindow_R") != 0 &&
+      ::wcscmp(cls, L"WinUIDesktopWin32WindowClass") != 0) return TRUE;
+  if (!::IsWindowVisible(hwnd)) return TRUE;
+  OwnWindowGuard* guard = reinterpret_cast<OwnWindowGuard*>(data);
+  guard->windows.push_back(hwnd);
+  ::ShowWindow(hwnd, SW_HIDE);
+  return TRUE;
+}
+
+// AeroShot-style balloon detection: tooltip balloons are tool windows without a caption.
+BOOL CALLBACK PickBalloonEnum(HWND hwnd, LPARAM data) {
+  CaptureSearch* s = reinterpret_cast<CaptureSearch*>(data);
+  if (!IsCapturable(hwnd, s->allow_cea)) return TRUE;
+  wchar_t cls[128] = {0};
+  ::GetClassNameW(hwnd, cls, 128);
+  if (!IsBalloonWindowClass(cls)) return TRUE;
+  RECT r = {0, 0, 0, 0};
+  if (!::GetWindowRect(hwnd, &r) || r.right - r.left < 48 ||
+      r.bottom - r.top < 48) return TRUE;
+  const int score = BalloonScore(hwnd, cls, r);
+  if (score > s->score) {
+    s->score = score;
+    s->found = hwnd;
+  }
+  return TRUE;
+}
 
 // CALLBACK (__stdcall) matters on x86: a captureless C++11 lambda converts to a cdecl pointer and cannot be a WNDENUMPROC.
 BOOL CALLBACK PickCaptureEnum(HWND hwnd, LPARAM data) {
   CaptureSearch* s = reinterpret_cast<CaptureSearch*>(data);
-  if (!IsCapturable(hwnd)) return TRUE;
-  if (::GetWindowTextLengthW(hwnd) <= 0) return TRUE;
+  if (!IsCapturable(hwnd, s->allow_cea)) return TRUE;
+  if (s->require_title && ::GetWindowTextLengthW(hwnd) <= 0) return TRUE;
   RECT r = {0, 0, 0, 0};
-  if (!::GetWindowRect(hwnd, &r) || r.right - r.left < 64 ||
-      r.bottom - r.top < 64) return TRUE;
+  if (!::GetWindowRect(hwnd, &r) || r.right - r.left < 48 ||
+      r.bottom - r.top < 48) return TRUE;
   s->found = hwnd;
   return FALSE;
 }
 
+}
+
+bool IsTransientWindow(void* hwnd) {
+  if (!hwnd) return false;
+  wchar_t cls[128] = {0};
+  if (::GetClassNameW(static_cast<HWND>(hwnd), cls, 128) == 0) return false;
+  return IsBalloonWindowClass(cls);
 }
 
 WindowShotOptions::WindowShotOptions()
@@ -750,12 +966,18 @@ WindowShotOptions::WindowShotOptions()
       keep_window_centered(true), save_active_dark(true),
       save_inactive_dark(true), save_active_light(false),
       save_inactive_light(false), save_active_transparent(false),
-      save_inactive_transparent(false), save_mask(false) {}
+      save_inactive_transparent(false), save_mask(false),
+      include_cea_window(false) {}
 
-void* PickCaptureTarget() {
+void* PickCaptureTarget(bool allow_cea_window) {
+  CaptureSearch balloon = {0, allow_cea_window, true, false, 0};
+  ::EnumWindows(&PickBalloonEnum, reinterpret_cast<LPARAM>(&balloon));
+  if (balloon.found) return reinterpret_cast<void*>(balloon.found);
   const HWND foreground = ::GetForegroundWindow();
-  if (IsCapturable(foreground)) return reinterpret_cast<void*>(foreground);
-  CaptureSearch search = {0};
+  if (IsCapturable(foreground, allow_cea_window)) {
+    return reinterpret_cast<void*>(foreground);
+  }
+  CaptureSearch search = {0, allow_cea_window, false, true, 0};
   ::EnumWindows(&PickCaptureEnum, reinterpret_cast<LPARAM>(&search));
   return reinterpret_cast<void*>(search.found ? search.found : foreground);
 }
@@ -770,6 +992,10 @@ Status CaptureWindowVariants(const std::string& output_dir,
   HWND hwnd = static_cast<HWND>(target_hwnd);
   if (!hwnd || !::IsWindow(hwnd)) {
     return Status::Error(keys::kLogErrorCaptureFailed);
+  }
+  OwnWindowGuard own_guard;
+  if (!options.include_cea_window) {
+    ::EnumWindows(&HideCeaEnum, reinterpret_cast<LPARAM>(&own_guard));
   }
   const std::string root_dir = output_dir.empty() ? DefaultCaptureDir() : output_dir;
   if (root_dir.empty()) return Status::Error(keys::kLogErrorCaptureFailed);
@@ -821,7 +1047,9 @@ Status CaptureWindowVariants(const std::string& output_dir,
 
   std::string diag;
   const HWND previous_foreground = ::GetForegroundWindow();
-  BringToFront(hwnd);
+  // Activating a shell notification dismisses it before the first grab.
+  const bool transient = IsTransientWindow(reinterpret_cast<void*>(hwnd));
+  if (!transient) BringToFront(hwnd);
 
   const int margin = ::MulDiv(100, static_cast<int>(WindowDpi(hwnd)), 96);
   RECT region = bounds;
@@ -846,7 +1074,7 @@ Status CaptureWindowVariants(const std::string& output_dir,
   RegisterWindowClass(kBackdropClass, &BackdropProc, &backdrop_atom);
   RegisterWindowClass(kFocusClass, &FocusProc, &focus_atom);
   HWND backdrop = ::CreateWindowExW(
-      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kBackdropClass, L"",
+      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, kBackdropClass, L"",
       WS_POPUP | WS_VISIBLE, region.left, region.top,
       region.right - region.left, region.bottom - region.top,
       0, 0, ::GetModuleHandleW(0), 0);
@@ -858,14 +1086,21 @@ Status CaptureWindowVariants(const std::string& output_dir,
   if (focus_stealer) ::SetLayeredWindowAttributes(focus_stealer, 0, 0, LWA_ALPHA);
 
   bool backdrop_ok = false;
+  const bool was_topmost =
+      (::GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
   if (backdrop) {
+    // Wallpaper Engine / shell overlays must stay below the solid matte.
+    if (!was_topmost) {
+      ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     if (!::SetWindowPos(backdrop, hwnd, region.left, region.top,
                         region.right - region.left,
                         region.bottom - region.top, SWP_NOACTIVATE)) {
       ::SetWindowPos(backdrop, HWND_TOPMOST, region.left, region.top,
-                     region.right - region.left, region.bottom - region.top,
+                     region.right - region.left,                      region.bottom - region.top,
                      SWP_NOACTIVATE);
-      BringToFront(hwnd);
+      if (!transient) BringToFront(hwnd);
     }
     ::ShowWindow(backdrop, SW_SHOWNOACTIVATE);
     backdrop_ok = true;
@@ -878,19 +1113,22 @@ Status CaptureWindowVariants(const std::string& output_dir,
   bool have_active = false;
   bool have_inactive = false;
   if (backdrop_ok) {
-    have_active = CaptureTransparent(backdrop, region, &active_raw, &diag);
-    if (options.save_inactive_dark || options.save_inactive_light ||
-        options.save_inactive_transparent) {
+    have_active = CaptureTransparent(backdrop, region, hwnd, transient,
+                                     &active_raw, &diag);
+    if (!transient && (options.save_inactive_dark ||
+                       options.save_inactive_light ||
+                       options.save_inactive_transparent)) {
       DeactivateTarget(hwnd, focus_stealer, region, &diag);
-      have_inactive = CaptureTransparent(backdrop, region, &inactive_raw, &diag);
+      have_inactive = CaptureTransparent(backdrop, region, hwnd, false,
+                                         &inactive_raw, &diag);
       if (focus_stealer) ::ShowWindow(focus_stealer, SW_HIDE);
       SetTitlebarState(hwnd, true);
     }
   }
   if (!have_active || OpaqueRatio(active_raw) < 0.05) {
     RgbaImage direct;
-    if (GrabTargetRegion(backdrop, focus_stealer, region, bounds,
-                         &direct, &diag)) {
+    if (GrabTargetRegion(backdrop, focus_stealer, region, bounds, hwnd,
+                         transient, &direct, &diag)) {
       active_raw = direct;
       inactive_raw = direct;
       have_active = true;
@@ -913,9 +1151,13 @@ Status CaptureWindowVariants(const std::string& output_dir,
 
   if (backdrop) ::DestroyWindow(backdrop);
   if (focus_stealer) ::DestroyWindow(focus_stealer);
+  if (!was_topmost && ::IsWindow(hwnd)) {
+    ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
   if (backdrop_atom) ::UnregisterClassW(kBackdropClass, ::GetModuleHandleW(0));
   if (focus_atom) ::UnregisterClassW(kFocusClass, ::GetModuleHandleW(0));
-  if (previous_foreground && ::IsWindow(previous_foreground) &&
+  if (!transient && previous_foreground && ::IsWindow(previous_foreground) &&
       previous_foreground != hwnd) {
     ::SetForegroundWindow(previous_foreground);
   }

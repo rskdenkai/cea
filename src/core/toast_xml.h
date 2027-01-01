@@ -35,7 +35,7 @@ struct ToastRegions {
   ToastImageSlot image1;
   ToastImageSlot image2;
 
-  ToastRegions() : silent(false), show_attribution(true), show_image(true) {}
+  ToastRegions() : silent(false), show_attribution(false), show_image(true) {}
 };
 
 const std::vector<std::string>& ToastImageKinds();

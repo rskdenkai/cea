@@ -21,8 +21,10 @@ namespace cea {
 namespace win32 {
 namespace {
 
-// Raw-ABI WinRT toast via combase.dll loaded dynamically: no windowsapp.lib, no C++/WinRT projection, safe Win7 fallback.
-// IIDs and vtable slots match Windows SDK 10.0.26100.0 headers.
+/*
+ Raw-ABI WinRT toast via combase.dll loaded dynamically: no windowsapp.lib, no C++/WinRT projection, safe Win7 fallback.
+ IIDs and vtable slots match Windows SDK 10.0.26100.0 headers.
+*/
 
 struct CeaHString__ {
   int unused;
@@ -306,8 +308,10 @@ Status WinRtToastBackend::Show(const ToastContent& content,
     static std::string last_color = "\x01";
     if (last_color != color) {
       last_color = color;
-      // The shell keeps a per-AUMID appearance cache; tell it the shortcut
-      // changed before the first Show instead of waiting for a second click.
+      /*
+       The shell keeps a per-AUMID appearance cache; tell it the shortcut
+       changed before the first Show instead of waiting for a second click.
+      */
       ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
       ::Sleep(900);
     }
@@ -443,8 +447,10 @@ Status WinRtToastBackend::Show(const ToastContent& content,
 
   hr = notifier->vtbl->Show(notifier.Get(), toast.Get());
   for (int attempt = 0; FAILED(hr) && attempt < 3; ++attempt) {
-    // A newly registered AUMID can reject the first Show until the shell has
-    // indexed the shortcut; rebuild the notifier after each shell refresh.
+    /*
+     A newly registered AUMID can reject the first Show until the shell has
+     indexed the shortcut; rebuild the notifier after each shell refresh.
+    */
     ::Sleep(250 * (attempt + 1));
     ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
     notifier.Reset();
@@ -472,7 +478,10 @@ Status WinRtToastBackend::Show(const ToastContent& content,
   xml_io.Reset();
   xml_doc.Reset();
   cleanup_init();
-  ScheduleUserIdentityCleanup();
+  /*
+   Keep the identity registered for the session; a delayed cleanup here would
+   delete it while the shell is still resolving the notification.
+  */
   return Status::Ok();
 }
 

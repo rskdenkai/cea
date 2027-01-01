@@ -16,6 +16,7 @@
 | Modern | x64 Only | Windows 10 (1809+) / 11 | WinUI `core/modern/modern.exe` |
 | Legacy | Both x86 and x64 | Windows Vista - 10 (1809-) | Win32 `core/legacy/legacy.exe` |
 | Relive | x86 Only | Windows 2000 / XP | Win32 `core/relive.exe` |
+| ReliveEX | x86 Only | Windows 9x / NT 4.0 | In development |
 
 > Developer / Insider builds receive limited testing and are not the primary target. Basic functionality is expected but not guaranteed.
 

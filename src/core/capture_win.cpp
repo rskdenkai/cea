@@ -3,6 +3,7 @@
 #include "capture_naming.h"
 #include "image_buffer.h"
 #include "png_writer.h"
+#include "screen_grab.h"
 #include "text_io.h"
 #include "ui_keys.h"
 
@@ -23,46 +24,9 @@ void Note(std::string* diagnostic, const char* text) {
   }
 }
 
-// An explicit 32bpp DIB section avoids CreateCompatibleBitmap + GetDIBits depth conversion, which returns black or striped frames on Win2000 16/24bpp drivers.
 bool GrabRect(HDC screen, int left, int top, int width, int height,
               RgbaImage* out) {
-  if (!screen || !out || width <= 0 || height <= 0) return false;
-  HDC mem = ::CreateCompatibleDC(screen);
-  BITMAPINFO bi;
-  ZeroMemory(&bi, sizeof(bi));
-  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bi.bmiHeader.biWidth = width;
-  bi.bmiHeader.biHeight = -height;
-  bi.bmiHeader.biPlanes = 1;
-  bi.bmiHeader.biBitCount = 32;
-  bi.bmiHeader.biCompression = BI_RGB;
-  void* bits = 0;
-  HBITMAP bitmap = mem
-      ? ::CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, 0, 0) : 0;
-  if (!mem || !bitmap || !bits) {
-    if (bitmap) ::DeleteObject(bitmap);
-    if (mem) ::DeleteDC(mem);
-    return false;
-  }
-  HGDIOBJ old = ::SelectObject(mem, bitmap);
-  const BOOL blt = ::BitBlt(mem, 0, 0, width, height, screen, left, top,
-                            SRCCOPY);
-  ::SelectObject(mem, old);
-  if (blt) {
-    const unsigned char* bgra = static_cast<const unsigned char*>(bits);
-    *out = RgbaImage(static_cast<unsigned int>(width),
-                     static_cast<unsigned int>(height));
-    const std::size_t count = out->pixels.size();
-    for (std::size_t i = 0; i < count; i += 4) {
-      out->pixels[i + 0] = bgra[i + 2];
-      out->pixels[i + 1] = bgra[i + 1];
-      out->pixels[i + 2] = bgra[i + 0];
-      out->pixels[i + 3] = 255;
-    }
-  }
-  ::DeleteObject(bitmap);
-  ::DeleteDC(mem);
-  return blt != FALSE;
+  return GrabRectToRgba(screen, left, top, width, height, false, out);
 }
 
 }

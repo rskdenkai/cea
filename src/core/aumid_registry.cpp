@@ -19,6 +19,21 @@
 #include <vector>
 
 namespace cea {
+
+/*
+ Public: Modern calls this after writing a registration to nudge the shell
+ before creating the toast notifier.
+*/
+void NotifyIdentityChanged() {
+  /*
+   The notification platform reads AppUserModelId registrations asynchronously;
+   SHChangeNotify plus a short settle time makes a new id usable on first show.
+  */
+  ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+  ::Sleep(250);
+  ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+}
+
 namespace {
 
 bool SetStringValue(HKEY key, const wchar_t* name, const std::wstring& value) {
@@ -38,12 +53,7 @@ std::wstring g_last_identity_signature;
 void RefreshIdentityCache(const std::wstring& signature) {
   if (signature == g_last_identity_signature) return;
   g_last_identity_signature = signature;
-  // The shell caches the display name and icon per AUMID on first use. A short
-  // nudge is enough here: callers allocate a fresh id when the header changes,
-  // so a long sleep would only freeze the UI thread on every text edit.
-  ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
-  ::Sleep(250);
-  ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+  NotifyIdentityChanged();
 }
 
 bool FileExists(const std::wstring& path) {
@@ -334,6 +344,16 @@ std::wstring ResolveIconUri(const std::wstring& raw_path) {
 const char* const kCaptureNotificationAumid = "CrazyErrorAsseterReg.Notify";
 const char* const kUserAumidPrefix = "CrazyErrorAsseter.";
 
+std::string ClampAumid(const std::string& value) {
+  std::string id = value;
+  if (id.size() > kMaxAumidLength) id.resize(kMaxAumidLength);
+  for (std::size_t i = 0; i < id.size(); ++i) {
+    if (id[i] == ' ' || id[i] == '\t' || id[i] == '\r' || id[i] == '\n')
+      id[i] = '_';
+  }
+  return id;
+}
+
 std::string NormalizeUserAumid(const std::string& value) {
   std::string id = value;
   const std::string::size_type start = id.find_first_not_of(" \t\r\n");
@@ -344,14 +364,22 @@ std::string NormalizeUserAumid(const std::string& value) {
                          id[id.size() - 1] == '\n')) id.erase(id.size() - 1);
   if (id.compare(0, 18, kUserAumidPrefix) == 0) {
     const std::string leaf = id.substr(18);
-    return leaf.empty() ? std::string(kUserAumidPrefix) + "App" : id;
+    return ClampAumid(leaf.empty() ? std::string(kUserAumidPrefix) + "App" : id);
   }
   if (id.compare(0, 4, "CEA.") == 0) {
     const std::string leaf = id.substr(4);
-    return std::string(kUserAumidPrefix) + (leaf.empty() ? "App" : leaf);
+    return ClampAumid(std::string(kUserAumidPrefix) +
+                      (leaf.empty() ? "App" : leaf));
   }
   if (id.empty()) return std::string();
-  return std::string(kUserAumidPrefix) + id;
+  /*
+   Packaged apps own their "FamilyName!App" identity; the shell resolves their
+   icon from the package manifest, so do not rename it into CEA's namespace.
+  */
+  if (id.find('!') != std::string::npos &&
+      id.compare(0, std::string(kCaptureNotificationAumid).size(),
+                 kCaptureNotificationAumid) != 0) return ClampAumid(id);
+  return ClampAumid(std::string(kUserAumidPrefix) + id);
 }
 
 std::string NormalizeAumid(const std::string& value) {
@@ -476,6 +504,11 @@ Status RegisterIdentityAt(const std::string& aumid,
     if (diagnostic) *diagnostic = "empty app identity";
     return Status::Error(keys::kLogErrorAumid, std::string("app identity"));
   }
+  /*
+   A packaged app identity already resolves its icon and display name from the
+   package manifest; writing an HKCU override would replace it with CEA's icon.
+  */
+  if (aumid.find('!') != std::string::npos) return Status::Ok();
   const std::wstring key_path =
       L"Software\\Classes\\AppUserModelId\\" + Utf8ToWide(aumid);
   HKEY key = 0;

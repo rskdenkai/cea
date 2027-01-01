@@ -195,6 +195,22 @@ void ApplyLine(AppConfig* config, const std::string& line) {
   else if (key == "capture_mode")     config->capture_mode = value;
   else if (key == "capture_target")   config->capture_target = value;
   else if (key == "capture_method")   config->capture_method = value;
+  else if (key == "keep_cea_visible")
+      config->keep_cea_visible = ParseBool(value, config->keep_cea_visible);
+  else if (key == "toast_more_options")
+      config->toast_more_options = ParseBool(value, config->toast_more_options);
+  else if (key == "window_scale") {
+    const int v = ParseInt(value, config->window_scale);
+    config->window_scale = v < 70 ? 70 : (v > 150 ? 150 : v);
+  }
+  else if (key == "window_height") {
+    const int v = ParseInt(value, config->window_height);
+    config->window_height = v < 0 ? 0 : (v > 20000 ? 20000 : v);
+  }
+  else if (key == "nav_width_percent") {
+    const int v = ParseInt(value, config->nav_width_percent);
+    config->nav_width_percent = v < 16 ? 16 : (v > 30 ? 30 : v);
+  }
   else if (key == "desktop_icons_delay") {
     char* end = 0;
     const long parsed = std::strtol(value.c_str(), &end, 10);
@@ -226,6 +242,8 @@ void ApplyLine(AppConfig* config, const std::string& line) {
       config->special_stop_option_count = ParseInt(value, 3);
   else if (key == "special_stop_options") config->special_stop_options = value;
   else if (key == "special_stop_detail") config->special_stop_detail = value;
+  else if (key == "special_show_details")
+      config->special_show_details = ParseBool(value, config->special_show_details);
   else if (key == "dialog_title")     config->dialog_title = value;
   else if (key == "dialog_instruction") config->dialog_instruction = value;
   else if (key == "dialog_content")   config->dialog_content = value;
@@ -268,7 +286,7 @@ void ApplyLine(AppConfig* config, const std::string& line) {
   else if (key == "toast_attribution")
       config->toast.attribution = value;
   else if (key == "toast_show_attribution")
-      config->toast.show_attribution = ParseBool(value, true);
+      config->toast.show_attribution = ParseBool(value, false);
   else if (key == "toast_show_image")
       config->toast.show_image = ParseBool(value, true);
   else if (key == "toast_scenario")   config->toast.scenario = value;
@@ -314,6 +332,8 @@ void ApplyLine(AppConfig* config, const std::string& line) {
   else if (key == "uac_file_name")    config->uac_file_name = value;
   else if (key == "uac_signed")
       config->uac_signed = ParseBool(value, config->uac_signed);
+  else if (key == "uac_blocked_prompt")
+      config->uac_blocked_prompt = ParseBool(value, config->uac_blocked_prompt);
   ApplyShotLine(&config->window_shot, key, value);
 }
 
@@ -353,6 +373,8 @@ AppConfig::AppConfig()
       capture_target("window"), capture_method("overlay"),
       desktop_icons_delay_ms(0), desktop_taskbar_separate(false),
       desktop_text_shadow(true),
+      keep_cea_visible(false), toast_more_options(false),
+      window_scale(100), window_height(0), nav_width_percent(20),
       force_rtl(false),
       force_ltr(false),
       elevation("asInvoker"), auto_elevate(false),
@@ -361,6 +383,7 @@ AppConfig::AppConfig()
       special_bsod_color("blue"),
       special_bsod_custom_color("000060"), special_stop_icon_index(0),
       special_stop_title_icon_index(0), special_stop_option_count(3),
+      special_show_details(true),
       dialog_icon("info"),
       dialog_title_icon_kind("none"), dialog_body_icon_kind("info"),
       dialog_buttons("ok"), dialog_button_set("ok"),
@@ -371,7 +394,8 @@ AppConfig::AppConfig()
       dialog_titlebar_width("wide"), balloon_source_index(0),
       balloon_icon_kind("custom"), balloon_icon_index(0),
       balloon_duration(0), uac_display_name("Crazy Error Asseter"),
-      uac_publisher("rskdenkai"), uac_icon_index(0), uac_signed(true) {
+      uac_publisher("rskdenkai"), uac_icon_index(0), uac_signed(true),
+      uac_blocked_prompt(false) {
   toast.image1.kind = "none";
   toast.image2.kind = "none";
 }
@@ -407,6 +431,7 @@ void ResetDialogCustomization(AppConfig* config) {
   config->special_stop_option_count = defaults.special_stop_option_count;
   config->special_stop_options = defaults.special_stop_options;
   config->special_stop_detail = defaults.special_stop_detail;
+  config->special_show_details = defaults.special_show_details;
 }
 
 bool LoadConfig(const std::string& path, AppConfig* out, std::string* error) {
@@ -475,6 +500,8 @@ std::string SerializeConfig(const AppConfig& config) {
       << "special_stop_option_count=" << config.special_stop_option_count << "\n"
       << "special_stop_options=" << config.special_stop_options << "\n"
       << "special_stop_detail=" << config.special_stop_detail << "\n"
+      << "special_show_details="
+      << (config.special_show_details ? "true" : "false") << "\n"
       << "dialog_title="     << config.dialog_title << "\n"
       << "dialog_instruction=" << config.dialog_instruction << "\n"
       << "dialog_content="   << config.dialog_content << "\n"
@@ -494,6 +521,11 @@ std::string SerializeConfig(const AppConfig& config) {
       << "desktop_text_shadow=" << (config.desktop_text_shadow ? "true" : "false") << "\n"
       << "force_rtl=" << (config.force_rtl ? "true" : "false") << "\n"
       << "force_ltr=" << (config.force_ltr ? "true" : "false") << "\n"
+      << "keep_cea_visible=" << (config.keep_cea_visible ? "true" : "false") << "\n"
+      << "toast_more_options=" << (config.toast_more_options ? "true" : "false") << "\n"
+      << "window_scale=" << config.window_scale << "\n"
+      << "window_height=" << config.window_height << "\n"
+      << "nav_width_percent=" << config.nav_width_percent << "\n"
       << "toast_source="     << config.toast.source << "\n"
       << "toast_aumid="      << config.toast.aumid << "\n"
       << "toast_title="      << config.toast.title << "\n"
@@ -539,7 +571,9 @@ std::string SerializeConfig(const AppConfig& config) {
       << "uac_icon=" << config.uac_icon << "\n"
       << "uac_icon_index=" << config.uac_icon_index << "\n"
       << "uac_file_name=" << config.uac_file_name << "\n"
-      << "uac_signed=" << (config.uac_signed ? "true" : "false") << "\n";
+      << "uac_signed=" << (config.uac_signed ? "true" : "false") << "\n"
+      << "uac_blocked_prompt="
+      << (config.uac_blocked_prompt ? "true" : "false") << "\n";
   WriteShotLines(out, config.window_shot);
   return out.str();
 }

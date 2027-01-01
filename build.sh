@@ -24,7 +24,7 @@ while [[ $# -gt 0 ]]; do
     --config=*|-Config=*) CONFIG="${1#*=}"; shift ;;
 
     -h|--help)
-      echo "Usage: ./build.sh [--target All|Win32|Relive|Modern|WinUI|Final] [--config Debug|Release]"
+      echo "Usage: ./build.sh [--target All|Win32|Relive|ReliveEX|Modern|WinUI|Final] [--config Debug|Release]"
       exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac

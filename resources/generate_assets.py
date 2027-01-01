@@ -246,6 +246,7 @@ def main():
     for path, prefix, modern in [
             (os.path.join(RES, "cea.rc"), "", False),
             (os.path.join(RES, "relive.rc"), "", False),
+            (os.path.join(RES, "reliveex.rc"), "", False),
             (os.path.join(ROOT, "modern", "CEA_modern", "cea_modern.rc"),
              "../../resources/", True)]:
         changed.append(replace_block(path, rc_block(prefix, modern)))

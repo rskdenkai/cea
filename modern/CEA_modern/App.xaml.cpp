@@ -27,7 +27,6 @@ namespace winrt::CEA_modern::implementation
 
     void App::OnLaunched([[maybe_unused]] LaunchActivatedEventArgs const& e)
     {
-        cea::InstallCrashHandler();
         cea::WaitForPredecessor();
         cea::DiagLogf("MODERN", "OnLaunched cmd=%ls", ::GetCommandLineW());
         if (!cea::AcquireSingleInstance(L"Modern")) {
@@ -44,7 +43,20 @@ namespace winrt::CEA_modern::implementation
             ::ExitProcess(0);
             return;
         }
-        window = make<MainWindow>();
-        window.Activate();
+        try {
+            cea::DiagLogf("MODERN", "creating window");
+            window = make<MainWindow>();
+            cea::DiagLogf("MODERN", "window created");
+            window.Activate();
+            cea::DiagLogf("MODERN", "window activated");
+        } catch (winrt::hresult_error const& ex) {
+            cea::DiagLogf("MODERN", "window failed hr=0x%08lx msg=%ls",
+                          static_cast<unsigned long>(ex.code()),
+                          ex.message().c_str());
+            throw;
+        } catch (...) {
+            cea::DiagLogf("MODERN", "window failed unknown exception");
+            throw;
+        }
     }
 }

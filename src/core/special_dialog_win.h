@@ -20,9 +20,13 @@ const char* SpecialBsodColorLabelKey(const std::string& id);
 unsigned int SpecialBsodColorRef(const std::string& id,
                                  const std::string& custom_hex);
 
-std::string SpecialOptionDefault(const LocaleTable& table, int index);
+std::string SpecialOptionDefault(const LocaleTable& table, int index,
+                                 const std::string& type = std::string());
 
 const char* DefaultBsodText();
+
+// WerFault.exe owns both the "stopped working" and "not responding" dialogs.
+std::string DefaultSpecialTitleIcon();
 
 Status ShowSpecialDialog(const AppConfig& config, const LocaleTable& table,
                          void* parent_hwnd, const OsVersion& version,

@@ -32,6 +32,7 @@ struct WindowShotOptions {
   bool save_active_transparent;
   bool save_inactive_transparent;
   bool save_mask;
+  bool include_cea_window;
 
   WindowShotOptions();
 };
@@ -43,7 +44,11 @@ struct WindowShotResult {
 
 // Screen-space capture behind a white/black backdrop, then DifferentiateAlpha() recovers alpha; falls back to PrintWindow (XP+).
 
-void* PickCaptureTarget();
+void* PickCaptureTarget(bool allow_cea_window = false);
+
+/* Shell balloons / toast notifications are transient layered windows; they
+   must not be activated, restacked or faded while being captured. */
+bool IsTransientWindow(void* hwnd);
 Status CaptureWindowVariants(const std::string& output_dir,
                              const std::string& base_name,
                              void* target_hwnd,

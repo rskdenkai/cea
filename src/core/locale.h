@@ -33,6 +33,7 @@ class LocaleTable {
   std::map<std::string, std::string> entries_;
 };
 
+// Leaves untranslated values empty and appends the English text as a line comment.
 bool FillLocaleFromEnglish(const std::string& json,
                            const std::string& english_json,
                            std::string* out, std::string* error);

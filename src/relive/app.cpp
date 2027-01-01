@@ -187,7 +187,8 @@ void ReliveApp::OnCaptureNow() {
   void* target = 0;
   if (config_.capture_target != "screen" && config_.capture_method == "overlay") {
     target = SelectWindowWithOverlay(
-        window_ ? window_->NativeHandle() : 0, &diag);
+        config_.keep_cea_visible ? 0 : (window_ ? window_->NativeHandle() : 0),
+        &diag);
     if (!target) {
       SetStatus(diag.find("cancelled") != std::string::npos
                     ? locale_.Get(keys::kLogOverlayCancel)
@@ -195,13 +196,15 @@ void ReliveApp::OnCaptureNow() {
       return;
     }
   }
+  WindowShotOptions shot_options = config_.window_shot;
+  shot_options.include_cea_window = config_.keep_cea_visible;
   WindowShotResult shot;
   const Status captured = config_.capture_target == "screen"
       ? CaptureToPng(config_.output_dir, config_.output_name, false,
                      &produced, &diag)
       : CaptureWindowVariants(config_.output_dir, config_.output_name,
-                              target ? target : cea::PickCaptureTarget(),
-                              config_.window_shot, &shot, &diag);
+                              target ? target : cea::PickCaptureTarget(config_.keep_cea_visible),
+                              shot_options, &shot, &diag);
   if (captured.ok && produced.empty()) produced = shot.primary_path;
   if (captured.ok) {
     SetStatus(locale_.Format(keys::kLogSaved, produced));

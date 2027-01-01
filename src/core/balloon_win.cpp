@@ -71,8 +71,10 @@ const wchar_t kBalloonClass[] = L"CEA_BalloonHost";
 HHOOK g_balloon_mouse_hook = 0;
 HWND g_balloon_hook_host = 0;
 
-// Win2000 (Shell32 5.0) shows NIF_INFO balloons but never sends
-// NIN_BALLOONUSERCLICK; that callback arrived with Shell32 6.0 on XP.
+/*
+ Win2000 (Shell32 5.0) shows NIF_INFO balloons but never sends
+ NIN_BALLOONUSERCLICK; that callback arrived with Shell32 6.0 on XP.
+*/
 struct CeaDllVersionInfo {
   DWORD cbSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformID;
 };

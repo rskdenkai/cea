@@ -18,6 +18,7 @@ const wchar_t* const kMutexPrefix = L"Local\\CEA_SingleInstance_";
 const wchar_t* const kWinUiClass = L"WinUIDesktopWin32WindowClass";
 const wchar_t* const kWin32Class = L"CEA_MainWindow_W";
 const wchar_t* const kReliveClass = L"CEA_MainWindow_R";
+const wchar_t* const kReliveExClass = L"CEA_MainWindow_E";
 const wchar_t* const kWindowTitle = L"Crazy Error Asseter";
 
 HANDLE g_instance_mutex = 0;
@@ -26,6 +27,7 @@ const wchar_t* const kHandoffEvent = L"Local\\CEA_ElevationHandoff";
 
 const wchar_t* ClassForLine(const wchar_t* line) {
   if (line && ::lstrcmpW(line, L"Relive") == 0) return kReliveClass;
+  if (line && ::lstrcmpW(line, L"ReliveEX") == 0) return kReliveExClass;
   if (line && ::lstrcmpW(line, L"Modern") == 0) return kWinUiClass;
   return kWin32Class;
 }
@@ -48,6 +50,21 @@ BOOL CALLBACK FindCeaWindow(HWND hwnd, LPARAM data) {
   if (pid == ::GetCurrentProcessId()) return TRUE;
   search->found = hwnd;
   return FALSE;
+}
+
+/* EnumWindows skips hidden top-level windows. A front end parked in the tray
+   still owns its mutex, so the class/title lookup brings that window back. */
+HWND FindLineWindow(const wchar_t* line) {
+  Search search = {ClassForLine(line), 0};
+  ::EnumWindows(&FindCeaWindow, reinterpret_cast<LPARAM>(&search));
+  if (search.found) return search.found;
+  HWND hidden = ::FindWindowW(ClassForLine(line), kWindowTitle);
+  if (hidden) {
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(hidden, &pid);
+    if (pid == ::GetCurrentProcessId()) return 0;
+  }
+  return hidden;
 }
 
 }
@@ -79,9 +96,7 @@ void ActivateExistingInstance(const wchar_t* line) {
   HWND hwnd = 0;
   const DWORD deadline = ::GetTickCount() + 2500;
   do {
-    Search search = {ClassForLine(line), 0};
-    ::EnumWindows(&FindCeaWindow, reinterpret_cast<LPARAM>(&search));
-    hwnd = search.found;
+    hwnd = FindLineWindow(line);
     if (hwnd) break;
     ::Sleep(50);
   } while (::GetTickCount() < deadline);
@@ -136,12 +151,11 @@ bool WaitForSingleInstance(const wchar_t* line, unsigned int timeout_ms) {
 bool WaitForPeerWindow(const wchar_t* line, unsigned int timeout_ms) {
   const DWORD start = ::GetTickCount();
   for (;;) {
-    Search search = {ClassForLine(line), 0};
-    ::EnumWindows(&FindCeaWindow, reinterpret_cast<LPARAM>(&search));
-    if (!search.found) return true;
+    const HWND peer = FindLineWindow(line);
+    if (!peer) return true;
     if (::GetTickCount() - start >= timeout_ms) {
       DWORD pid = 0;
-      ::GetWindowThreadProcessId(search.found, &pid);
+      ::GetWindowThreadProcessId(peer, &pid);
       DiagLogf("INSTANCE", "peer window still alive pid=%lu",
                static_cast<unsigned long>(pid));
       return false;

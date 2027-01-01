@@ -291,9 +291,11 @@ struct Collation {
   FnCompareStringEx compare_ex;
 };
 
-// Never request an alternate-sort LCID (e.g. bopomofo) explicitly: XP can stall
-// while loading that sort table. The OS default locale already carries the user's
-// preferred sort method (stroke order on zh-TW, pinyin on zh-CN).
+/*
+ Never request an alternate-sort LCID (e.g. bopomofo) explicitly: XP can stall
+ while loading that sort table. The OS default locale already carries the user's
+ preferred sort method (stroke order on zh-TW, pinyin on zh-CN).
+*/
 Collation MakeCollation(const std::string& language) {
   HMODULE kernel = ::GetModuleHandleW(L"kernel32.dll");
   FnCompareStringEx compare_ex = kernel
