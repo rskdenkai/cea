@@ -53,27 +53,37 @@ function Initialize-Staging {
 function Promote-StagedRelease {
     param([switch]$Merge)
     if (-not $Merge) {
-        # Keep *.ini (user settings) and the local VT triage tool / report;
-        # neither is ever packaged into the archive.
-        Get-ChildItem -Path $ReleaseRoot -File -Force |
-            Where-Object { $_.Extension -ne '.ini' -and
-                           $_.Extension -ne '.py' -and
-                           $_.Name -ne 'report.txt' } | ForEach-Object {
-                $file = $_.FullName
-                try { Remove-Item -Path $file -Force }
+        # A full build stages the complete bundle. Remove only obsolete files
+        # that no longer exist in it; the rest is overwritten by Move-Item
+        # -Force below. Wiping the whole tree first used to hit the bulk-delete
+        # limit and leave a half-promoted (unusable) release behind.
+        $localOnly = @('report.txt', 'appeal.md', 'vt_scan.py')
+        $keepDirs = @('lang', '__pycache__', 'temp')
+        $staged = @{}
+        Get-ChildItem -Path $StageRoot -Recurse -File -Force | ForEach-Object {
+            $key = $_.FullName.Substring($StageRoot.Length + 1).Replace('\', '/').ToLowerInvariant()
+            $staged[$key] = $true
+        }
+        Get-ChildItem -Path $ReleaseRoot -Recurse -File -Force | ForEach-Object {
+            $key = $_.FullName.Substring($ReleaseRoot.Length + 1).Replace('\', '/').ToLowerInvariant()
+            $top = ($key -split '/')[0]
+            $local = ($top -in $keepDirs) -or
+                     ($_.Extension -in @('.ini', '.py', '.zip')) -or
+                     ($_.Name -in $localOnly)
+            if (-not $local -and -not $staged.ContainsKey($key)) {
+                try { Remove-Item -Path $_.FullName -Force }
                 catch {
-                    [void]$script:LockedFiles.Add($file)
-                    Write-Host ("    !! locked, kept: " + $file) -ForegroundColor Yellow
+                    [void]$script:LockedFiles.Add($_.FullName)
+                    Write-Host ("    !! locked, kept: " + $_.FullName) -ForegroundColor Yellow
                 }
             }
-        Get-ChildItem -Path $ReleaseRoot -Directory -Force |
-            Where-Object { $_.FullName -ne $StageRoot -and $_.Name -ne 'lang' } | ForEach-Object {
-                $dir = $_.FullName
-                Clear-CeaDirectory $dir
-                if ((Get-ChildItem -Path $dir -Force | Measure-Object).Count -eq 0) {
-                    try { Remove-Item -Path $dir -Force } catch { }
-                }
-            }
+        }
+        Get-ChildItem -Path $ReleaseRoot -Recurse -Directory -Force |
+            Sort-Object { $_.FullName.Length } -Descending |
+            Where-Object { $_.FullName -ne $StageRoot -and
+                           $_.Name -notin $keepDirs -and
+                           (Get-ChildItem -Path $_.FullName -Force | Measure-Object).Count -eq 0 } |
+            ForEach-Object { try { Remove-Item -Path $_.FullName -Force } catch { } }
     }
     Get-ChildItem -Path $StageRoot -Recurse -File -Force | ForEach-Object {
         $relative = $_.FullName.Substring($StageRoot.Length + 1)
@@ -359,14 +369,16 @@ function New-ReleasePackages {
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $main = Join-Path $outDir ("CEA_{0}.zip" -f $Version)
     # One archive only; drop older runtime / Relive / ReliveEX archives.
-    Get-ChildItem -Path $outDir -Filter "CEA_*.zip" -File | Remove-Item -Force
+    Get-ChildItem -Path $outDir -Filter "CEA_*.zip" -File |
+        ForEach-Object { Remove-Item -Path $_.FullName -Force }
 
     # CEA_x.xx.zip: universal x86 launcher + Modern, Legacy and Relive.
     # experimental/ (Win9x MSLU payload), runtime MSIX and config.ini stay out.
     $items = @(Get-ChildItem -Path $ReleaseRoot -Force |
                Where-Object { $_.Name -notin @('config.ini', 'lang',
                                                'runtime', 'experimental', 'temp',
-                                               'report.txt') -and
+                                               'report.txt', 'appeal.md',
+                                               '__pycache__') -and
                               $_.Extension -notin @('.zip', '.py') } |
                ForEach-Object { $_.FullName })
     if ($items.Count -eq 0) { throw "No files to package into $main" }
