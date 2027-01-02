@@ -40,7 +40,7 @@ All editions share the same `config.ini`.
 
 ## Antivirus False Positives
 
-Microsoft Defender may occasionally flag `CEA.exe` as `Trojan:Win32/Wacatac.C!ml` or a similar machine-learning detection.
+Microsoft Defender may occasionally flag CEA as `Trojan:Win32/Wacatac.C!ml` or a similar machine-learning detection.
 
 CEA includes screen capture, wallpaper and desktop icon changes, registry updates, and elevation helpers—behaviors that commonly trigger heuristic or behavioral analysis.
 
