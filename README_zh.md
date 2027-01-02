@@ -40,7 +40,7 @@ Windows 10 (1809+) 需要 Windows App Runtime 時，啟動器會自 Microsoft �
 
 ## 防毒軟體誤報
 
-Microsoft Defender 偶爾會將 `CEA.exe` 誤判為 `Trojan:Win32/Wacatac.C!ml` 或類似的機器學習偵測結果。
+Microsoft Defender 偶爾會將 CEA 誤判為 `Trojan:Win32/Wacatac.C!ml` 或類似的機器學習偵測結果。
 
 CEA 本身包含螢幕擷取、桌布與桌面圖示調整、登錄檔設定及權限提升協助程式等功能，這類行為較容易觸發啟發式或行為分析。
 
