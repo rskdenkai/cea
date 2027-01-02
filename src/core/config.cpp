@@ -150,6 +150,26 @@ void WriteShotLines(std::ostream& out, const WindowShotOptions& o) {
       << "shot_mask=" << (o.save_mask ? "true" : "false") << "\n";
 }
 
+/*
+ UAC keys live in their own chain: MSVC caps the nesting depth of a single
+ else-if block (C1061), and the main chain is already at that limit.
+*/
+void ApplyUacLine(AppConfig* config, const std::string& key,
+                  const std::string& value) {
+  if (key == "uac_display_name") config->uac_display_name = value;
+  else if (key == "uac_publisher")    config->uac_publisher = value;
+  else if (key == "uac_icon")         config->uac_icon = value;
+  else if (key == "uac_icon_index")
+      config->uac_icon_index = ParseInt(value, config->uac_icon_index);
+  else if (key == "uac_file_name")    config->uac_file_name = value;
+  else if (key == "uac_output_dir")   config->uac_output_dir = value;
+  else if (key == "uac_parameters")   config->uac_parameters = value;
+  else if (key == "uac_signed")
+      config->uac_signed = ParseBool(value, config->uac_signed);
+  else if (key == "uac_blocked_prompt")
+      config->uac_blocked_prompt = ParseBool(value, config->uac_blocked_prompt);
+}
+
 void ApplyLine(AppConfig* config, const std::string& line) {
   const std::string text = Trim(line);
   if (text.empty() || text[0] == '#') return;
@@ -324,16 +344,7 @@ void ApplyLine(AppConfig* config, const std::string& line) {
       config->balloon_icon_index = ParseInt(value, config->balloon_icon_index);
   else if (key == "balloon_duration")
       config->balloon_duration = ParseInt(value, config->balloon_duration);
-  else if (key == "uac_display_name") config->uac_display_name = value;
-  else if (key == "uac_publisher")    config->uac_publisher = value;
-  else if (key == "uac_icon")         config->uac_icon = value;
-  else if (key == "uac_icon_index")
-      config->uac_icon_index = ParseInt(value, config->uac_icon_index);
-  else if (key == "uac_file_name")    config->uac_file_name = value;
-  else if (key == "uac_signed")
-      config->uac_signed = ParseBool(value, config->uac_signed);
-  else if (key == "uac_blocked_prompt")
-      config->uac_blocked_prompt = ParseBool(value, config->uac_blocked_prompt);
+  ApplyUacLine(config, key, value);
   ApplyShotLine(&config->window_shot, key, value);
 }
 
@@ -571,6 +582,8 @@ std::string SerializeConfig(const AppConfig& config) {
       << "uac_icon=" << config.uac_icon << "\n"
       << "uac_icon_index=" << config.uac_icon_index << "\n"
       << "uac_file_name=" << config.uac_file_name << "\n"
+      << "uac_output_dir=" << config.uac_output_dir << "\n"
+      << "uac_parameters=" << config.uac_parameters << "\n"
       << "uac_signed=" << (config.uac_signed ? "true" : "false") << "\n"
       << "uac_blocked_prompt="
       << (config.uac_blocked_prompt ? "true" : "false") << "\n";

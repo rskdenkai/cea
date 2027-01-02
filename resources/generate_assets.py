@@ -27,6 +27,7 @@ LOCALE_FILES = [
     ("CEA_RES_LOCALE_JA_JP", 1005, "ja-JP.json"),
 ]
 FIXED_IDS = [(key, rid) for key, rid, _ in LOCALE_FILES] + [
+    ("CEA_RES_LOCALE_NOTE", 1006),
     ("CEA_RES_VERSION", 1004),
     ("CEA_RES_ICON_FONT", 1040),
     ("CEA_RES_APP_ICON", 1045),
@@ -204,6 +205,7 @@ def main():
     rows = []
     for key, _, name in LOCALE_FILES:
         rows.append((key, name))
+    rows.append(("CEA_RES_LOCALE_NOTE", "note.txt"))
     rows.append(("CEA_RES_VERSION", "version.txt"))
     rows.append(("CEA_RES_APP_ICON", "Square150x150Logo.scale-200.png"))
     rows += [("CEA_RES_RGBA_APP_WIN32", "app_win32.rgba"),
@@ -225,7 +227,7 @@ def main():
         lines = []
         def add(key, path):
             lines.append("%s RCDATA \"%s%s\"\n" % (key, prefix, path))
-        for key, name in rows[:len(LOCALE_FILES) + 1]:
+        for key, name in rows[:len(LOCALE_FILES) + 2]:
             add(key, "lang/" + name if name != "version.txt" else name)
         for name in lists:
             add(LIST_IDS.get(name, "CEA_RES_LIST_" + macro(os.path.splitext(name)[0])), name)

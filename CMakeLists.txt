@@ -1,10 +1,14 @@
-cmake_minimum_required(VERSION 4.3)
+cmake_minimum_required(VERSION 3.25)
 project(Crazy_Error_Asseter)
 
 set(CMAKE_CXX_STANDARD 17)
 
-# Three product lines, two toolchains: x86 MinGW (launcher + relive), x64 MinGW (legacy + narrowhost), MSVC x64 (WinUI 3). core/ is shared C++11 at the Win2000 API level.
-# CEA_reliveex is an experimental fourth line (Win95-ME / NT4) with its own entry point, window class and MSLU loader; it is never part of the release archives.
+# Two toolchains: MSVC (x64/x86 Legacy helpers, narrowhost) builds the desktop
+# front ends; i686 MinGW builds the Win2000~11 universal CEA.exe launcher plus
+# the Relive / ReliveEX lines. Modern is the separate MSVC WinUI 3 vcxproj.
+# Everything ships in a single CEA_x.xx.zip.
+# CEA_reliveex is the experimental Win95-ME / NT4 line with its own entry point,
+# window class and MSLU loader; it never enters the main archive.
 if (CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(CEA_ARCH "x86")
 else ()
@@ -13,8 +17,19 @@ endif ()
 message(STATUS "CEA target architecture: ${CEA_ARCH}")
 
 enable_language(RC)
-# windres resolves RCDATA paths relative to the source directory.
-set(CMAKE_RC_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/resources")
+# windres and rc.exe resolve RCDATA paths relative to the source directory,
+# but they use different include switches.
+if (MSVC)
+    set(CMAKE_RC_FLAGS "/nologo /i\"${CMAKE_CURRENT_SOURCE_DIR}/resources\"")
+    # Static CRT (/MT) for Vista/7 compatibility: host Win11 MSVCP140.dll imports
+    # GetSystemTimePreciseAsFileTime (Win8+), which breaks legacy.exe on Vista/7.
+    # Only narrowhost.exe (inside core/modern/, Win10 1809+) opts into /MD below.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_compile_options(/utf-8 /W1 /D_CRT_SECURE_NO_WARNINGS
+            /D_CRT_NONSTDC_NO_DEPRECATE)
+else ()
+    set(CMAKE_RC_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/resources")
+endif ()
 
 # VERSIONINFO macros are generated from resources/version.txt, the single version source; build.ps1 mirrors this for MSBuild.
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/resources/version.txt" CEA_VERSION_RAW)
@@ -113,14 +128,23 @@ set_target_properties(cea_core PROPERTIES
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
 target_include_directories(cea_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# The MinGW Relive chain keeps the Win2000-level header view; MSVC's UCRT SDK
+# hides CLEARTYPE_QUALITY / GetLayeredWindowAttributes below 0x0501. The MSVC
+# bundle targets Vista+, so raising only that toolchain's header view is safe.
+if (MSVC)
+    set(CEA_CORE_WINNT 0x0601)
+else ()
+    set(CEA_CORE_WINNT 0x0500)
+endif ()
 target_compile_definitions(cea_core
         PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN
-        PRIVATE _WIN32_WINNT=0x0500 _WIN32_IE=0x0500)
+        PRIVATE _WIN32_WINNT=${CEA_CORE_WINNT} _WIN32_IE=0x0500)
 
 # Builds stage in releases/temp; build.ps1 promotes the bundle into releases/ and removes temp/.
 set(CEA_RELEASE_ROOT "${CMAKE_SOURCE_DIR}/releases/temp")
 file(MAKE_DIRECTORY "${CEA_RELEASE_ROOT}/core/modern")
 file(MAKE_DIRECTORY "${CEA_RELEASE_ROOT}/core/legacy")
+file(MAKE_DIRECTORY "${CEA_RELEASE_ROOT}/experimental/core")
 
 function(SetReleaseOutput target dir)
   set_target_properties(${target} PROPERTIES
@@ -142,7 +166,8 @@ set(CEA_APP_SOURCES
         src/relive/compat_api.cpp
         src/relive/message_box.cpp)
 # i686 libgcc.a imports Vista condition-variable APIs; win2000_compat.cpp redirects the __imp_ thunks.
-if (CEA_ARCH STREQUAL "x86")
+# Its GCC asm("__imp__...") slots are MinGW-only, so MSVC targets exclude it.
+if (CEA_ARCH STREQUAL "x86" AND MINGW)
     set(CEA_COMPAT_SOURCES src/compat/win2000_compat.cpp)
 else ()
     set(CEA_COMPAT_SOURCES)
@@ -180,44 +205,50 @@ if (CEA_ARCH STREQUAL "x86")
     target_link_libraries(CEA_win32_x86 PRIVATE ${CEA_WIN32_LIBS})
     SetReleaseOutput(CEA_win32_x86 "${CEA_RELEASE_ROOT}/core/legacy")
 
-    # Relive targets Win2000/XP: Vista+ APIs are resolved at runtime, so the import table stays Win2000-level.
-    add_executable(CEA_relive WIN32 ${CEA_RELIVE_SOURCES} resources/version_relive.rc)
-    set_target_properties(CEA_relive PROPERTIES
-            OUTPUT_NAME relive
-            CXX_STANDARD 11
-            CXX_STANDARD_REQUIRED ON
-            CXX_EXTENSIONS OFF)
-    target_compile_definitions(CEA_relive PRIVATE
-            _WIN32_WINNT=0x0601 _WIN32_IE=0x0500 CEA_RELIVE_DIRECT=1)
-    target_include_directories(CEA_relive PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resources)
-    target_link_libraries(CEA_relive PRIVATE ${CEA_WIN32_LIBS})
-    SetReleaseOutput(CEA_relive "${CEA_RELEASE_ROOT}/core")
+    # The Relive lines stay on i686 MinGW (msvcrt, subsystem 4.0, MSLU slots).
+    # relive.exe sits in core/ next to the other front ends so the universal
+    # x86 launcher can dispatch Win2000/XP; the experimental Win9x build is
+    # staged under experimental/ and stays out of the release archive.
+    if (MINGW)
+        # Relive targets Win2000/XP: Vista+ APIs are resolved at runtime, so the import table stays Win2000-level.
+        add_executable(CEA_relive WIN32 ${CEA_RELIVE_SOURCES} resources/version_relive.rc)
+        set_target_properties(CEA_relive PROPERTIES
+                OUTPUT_NAME relive
+                CXX_STANDARD 11
+                CXX_STANDARD_REQUIRED ON
+                CXX_EXTENSIONS OFF)
+        target_compile_definitions(CEA_relive PRIVATE
+                _WIN32_WINNT=0x0601 _WIN32_IE=0x0500 CEA_RELIVE_DIRECT=1)
+        target_include_directories(CEA_relive PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resources)
+        target_link_libraries(CEA_relive PRIVATE ${CEA_WIN32_LIBS})
+        SetReleaseOutput(CEA_relive "${CEA_RELEASE_ROOT}/core")
 
-    # Experimental fourth line: Windows 95/98/ME and NT 4.0. MSLU is loaded
-    # explicitly on Win9x; the generated import slots keep W APIs out of the
-    # PE import table so the old loader can start the exe.
-    add_executable(CEA_reliveex WIN32
-            src/reliveex/app.cpp
-            src/reliveex/compat_api.cpp
-            src/reliveex/message_box.cpp
-            src/reliveex/win9x_compat.cpp
-            src/reliveex/mslu_imports.cpp
-            src/reliveex/main.cpp
-            src/compat/win2000_compat.cpp
-            resources/reliveex.rc
-            resources/version_reliveex.rc)
-    set_target_properties(CEA_reliveex PROPERTIES
-            OUTPUT_NAME reliveex
-            CXX_STANDARD 11
-            CXX_STANDARD_REQUIRED ON
-            CXX_EXTENSIONS OFF)
-    target_compile_definitions(CEA_reliveex PRIVATE
-            _WIN32_WINNT=0x0400 _WIN32_IE=0x0400 CEA_RELIVEEX_DIRECT=1)
-    target_include_directories(CEA_reliveex PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resources)
-    # mslu_imports.cpp defines every W __imp_ thunk core needs, so the exe has
-    # no W API in its import table and unicows.dll is never a load dependency.
-    target_link_libraries(CEA_reliveex PRIVATE ${CEA_WIN32_LIBS})
-    SetReleaseOutput(CEA_reliveex "${CEA_RELEASE_ROOT}/experimental/core")
+        # Experimental fourth line: Windows 95/98/ME and NT 4.0. MSLU is loaded
+        # explicitly on Win9x; the generated import slots keep W APIs out of the
+        # PE import table so the old loader can start the exe.
+        add_executable(CEA_reliveex WIN32
+                src/reliveex/app.cpp
+                src/reliveex/compat_api.cpp
+                src/reliveex/message_box.cpp
+                src/reliveex/win9x_compat.cpp
+                src/reliveex/mslu_imports.cpp
+                src/reliveex/main.cpp
+                src/compat/win2000_compat.cpp
+                resources/reliveex.rc
+                resources/version_reliveex.rc)
+        set_target_properties(CEA_reliveex PROPERTIES
+                OUTPUT_NAME reliveex
+                CXX_STANDARD 11
+                CXX_STANDARD_REQUIRED ON
+                CXX_EXTENSIONS OFF)
+        target_compile_definitions(CEA_reliveex PRIVATE
+                _WIN32_WINNT=0x0400 _WIN32_IE=0x0400 CEA_RELIVEEX_DIRECT=1)
+        target_include_directories(CEA_reliveex PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resources)
+        # mslu_imports.cpp defines every W __imp_ thunk core needs, so the exe has
+        # no W API in its import table and unicows.dll is never a load dependency.
+        target_link_libraries(CEA_reliveex PRIVATE ${CEA_WIN32_LIBS})
+        SetReleaseOutput(CEA_reliveex "${CEA_RELEASE_ROOT}/experimental/core")
+    endif ()
 else ()
     add_executable(CEA_win32 WIN32 ${CEA_WIN32_SOURCES} resources/version_legacy.rc)
     set_target_properties(CEA_win32 PROPERTIES
@@ -247,7 +278,10 @@ if (CEA_ARCH STREQUAL "x64")
             _WIN32_WINNT=0x0601
             _WIN32_IE=0x0500)
     target_include_directories(CEA_dialog_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resources)
-    target_link_libraries(CEA_dialog_host PRIVATE user32 shell32)
+    set_target_properties(CEA_dialog_host PROPERTIES
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    target_link_libraries(CEA_dialog_host PRIVATE
+            user32 shell32 comctl32 shlwapi msi wtsapi32)
     SetReleaseOutput(CEA_dialog_host "${CEA_RELEASE_ROOT}/core/modern")
 endif ()
 
@@ -274,14 +308,36 @@ endif ()
 if (MINGW)
     if (CEA_ARCH STREQUAL "x86")
         set(CEA_LINK_OPTIONS -static
+                # An unstripped MinGW -static launcher keeps a large symbol
+                # table appended to the PE, flagged as "overlay" by AV engines.
+                # Release-only so debug builds keep their symbols.
+                $<$<CONFIG:Release>:-s>
                 -Wl,--major-os-version=4,--minor-os-version=0
                 -Wl,--major-subsystem-version=4,--minor-subsystem-version=0)
     else ()
-        set(CEA_LINK_OPTIONS -static-libgcc -static-libstdc++)
+        # Same reason for the x64 MinGW binaries (legacy.exe / narrowhost.exe).
+        set(CEA_LINK_OPTIONS -static-libgcc -static-libstdc++
+                $<$<CONFIG:Release>:-s>)
     endif ()
     foreach(t CEA CEA_win32 CEA_win32_x86 CEA_relive CEA_reliveex CEA_dialog_host CEA_privilege_host)
         if (TARGET ${t})
             target_link_options(${t} PRIVATE ${CEA_LINK_OPTIONS})
+        endif ()
+    endforeach ()
+endif ()
+
+if (MSVC)
+    # Use wWinMain() in WIN32 executables for the standard GUI entry point;
+    # /MANIFEST:NO stops MSBuild from merging its own generated manifest with
+    # the RT_MANIFEST already embedded by resources/*.rc (CVT1100 otherwise).
+    # Do NOT enable /GL / /LTCG: MSVC v145 LTCG emitted unconditional AVX
+    # instructions (vpxor) that raise 0xC000001D on Windows Vista SP2 (no OS XSAVE).
+    foreach(t CEA CEA_win32 CEA_win32_x86 CEA_dialog_host CEA_privilege_host)
+        if (TARGET ${t})
+            target_link_options(${t} PRIVATE
+                    "/MANIFEST:NO"
+                    $<$<CONFIG:Release>:/OPT:REF>
+                    $<$<CONFIG:Release>:/OPT:ICF>)
         endif ()
     endforeach ()
 endif ()

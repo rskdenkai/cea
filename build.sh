@@ -1,4 +1,5 @@
-# Relive / the x86 launcher need CEA_MINGW32_ROOT.
+# The i686 MinGW universal launcher and Relive lines need CEA_MINGW32_ROOT;
+# the Legacy/Modern front ends are MSVC.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

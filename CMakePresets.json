@@ -32,7 +32,7 @@
     {
       "name": "clion-x86-debug",
       "displayName": "Debug x86 (i686-w64-mingw32 / msvcrt)",
-      "description": "Relive 與通用啟動器；CEA_MINGW32_ROOT 需指向 32-bit MinGW 根目錄（build.ps1 會自動偵測）。",
+      "description": "Relive / ReliveEX 前端；CEA_MINGW32_ROOT 需指向 32-bit MinGW 根目錄（build.ps1 會自動偵測）。",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/cmake-build-x86-debug",
       "cacheVariables": {
@@ -61,6 +61,62 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
+    },
+    {
+      "name": "ci-x64-release",
+      "displayName": "Release x64 (CI / PATH MinGW + Ninja)",
+      "description": "Portable x64 MinGW-w64 release preset using PATH toolchains (for GitHub Actions).",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-ci-x64-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "ci-x86-release",
+      "displayName": "Release x86 (CI / PATH i686-w64-mingw32 + Ninja)",
+      "description": "Portable x86 MinGW-w64 release preset using PATH toolchains (for GitHub Actions).",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-ci-x86-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "msvc-x64",
+      "displayName": "MSVC x64 (VS 18 2026 / v145)",
+      "description": "Main bundle x64 chain: Legacy front end and narrowhost. Multi-config generator; configuration comes from the build preset.",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/cmake-build-msvc-x64"
+    },
+    {
+      "name": "msvc-x86",
+      "displayName": "MSVC x86 (VS 18 2026 / v145)",
+      "description": "Main bundle x86 chain: CEA.exe launcher, 32-bit Legacy front end and privilegehost.",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "Win32",
+      "binaryDir": "${sourceDir}/cmake-build-msvc-x86"
+    },
+    {
+      "name": "msvc-x64-debug",
+      "inherits": "msvc-x64",
+      "displayName": "MSVC x64 configure alias (Debug)"
+    },
+    {
+      "name": "msvc-x64-release",
+      "inherits": "msvc-x64",
+      "displayName": "MSVC x64 configure alias (Release)"
+    },
+    {
+      "name": "msvc-x86-debug",
+      "inherits": "msvc-x86",
+      "displayName": "MSVC x86 configure alias (Debug)"
+    },
+    {
+      "name": "msvc-x86-release",
+      "inherits": "msvc-x86",
+      "displayName": "MSVC x86 configure alias (Release)"
     }
   ],
   "buildPresets": [
@@ -86,8 +142,7 @@
       "targets": [
         "CEA",
         "CEA_relive",
-        "CEA_win32_x86",
-        "CEA_privilege_host"
+        "CEA_reliveex"
       ]
     },
     {
@@ -96,8 +151,7 @@
       "targets": [
         "CEA",
         "CEA_relive",
-        "CEA_win32_x86",
-        "CEA_privilege_host"
+        "CEA_reliveex"
       ]
     },
     {
@@ -108,6 +162,59 @@
         "CEA_relive",
         "CEA_win32",
         "CEA_dialog_host"
+      ]
+    },
+    {
+      "name": "ci-x64-release",
+      "configurePreset": "ci-x64-release",
+      "targets": [
+        "CEA_win32",
+        "CEA_dialog_host"
+      ]
+    },
+    {
+      "name": "ci-x86-release",
+      "configurePreset": "ci-x86-release",
+      "targets": [
+        "CEA",
+        "CEA_relive",
+        "CEA_reliveex"
+      ]
+    },
+    {
+      "name": "msvc-x64-debug",
+      "configurePreset": "msvc-x64",
+      "configuration": "Debug",
+      "targets": [
+        "CEA_win32",
+        "CEA_dialog_host"
+      ]
+    },
+    {
+      "name": "msvc-x64-release",
+      "configurePreset": "msvc-x64",
+      "configuration": "Release",
+      "targets": [
+        "CEA_win32",
+        "CEA_dialog_host"
+      ]
+    },
+    {
+      "name": "msvc-x86-debug",
+      "configurePreset": "msvc-x86",
+      "configuration": "Debug",
+      "targets": [
+        "CEA_win32_x86",
+        "CEA_privilege_host"
+      ]
+    },
+    {
+      "name": "msvc-x86-release",
+      "configurePreset": "msvc-x86",
+      "configuration": "Release",
+      "targets": [
+        "CEA_win32_x86",
+        "CEA_privilege_host"
       ]
     }
   ]

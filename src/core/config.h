@@ -108,6 +108,8 @@ struct AppConfig {
   std::string uac_icon;
   int uac_icon_index;
   std::string uac_file_name;
+  std::string uac_output_dir;
+  std::string uac_parameters;
   bool uac_signed;
   bool uac_blocked_prompt;
   WindowShotOptions window_shot;

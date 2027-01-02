@@ -15,7 +15,7 @@
 | --- | --- | --- | --- |
 | Modern | x64 Only | Windows 10 (1809+) / 11 | WinUI `core/modern/modern.exe` |
 | Legacy | Both x86 and x64 | Windows Vista - 10 (1809-) | Win32 `core/legacy/legacy.exe` |
-| Relive | x86 Only | Windows 2000 / XP | Win32 `core/relive.exe` |
+| Relive | x86 Only | Windows 2000 / XP | Win32 `relive.exe` |
 | ReliveEX | x86 Only | Windows 9x / NT 4.0 | In development |
 
 > Developer / Insider builds receive limited testing and are not the primary target. Basic functionality is expected but not guaranteed.
@@ -28,17 +28,11 @@
 
 ## How to use
 
-Download from Releases.
+Download `CEA_x.xx.zip` from Releases and run `CEA.exe`. One archive covers Windows 2000 through Windows 11: the universal x86 launcher dispatches Modern, Legacy or Relive for the running system.
 
-> For Windows 11 and Windows 2000 through Windows 10 (before 1809):
->
-> Just download `CEA_x.xx.zip`.
+On Windows 10 (1809+), the launcher downloads Microsoft's official Windows App Runtime installer when needed. No MSIX packages are bundled.
 
-> For Windows 10 (1809+):
-> 
-> `CEA_x.xx_runtime.zip` is recommended, or manually install `Windows App Runtime 2.x (MSIX package ≥ 2.7.2.0)`.
-
-Run `CEA.exe`, all editions share same `config.ini`.
+All editions share the same `config.ini`.
 
 - `CEA.exe -modern` — force WinUI 3
 - `CEA.exe -win32` — force Win32
@@ -54,7 +48,7 @@ All release binaries are built from the source in this repository; if blocked, a
 
 ## Build
 
-Requires CMake 4.3+, Ninja, MinGW-w64 (x86_64 and i686), and MSVC + Windows App SDK for WinUI 3.
+Requires CMake 4.3+, MSVC (VS 18 2026 / v145) + Windows App SDK for WinUI 3, and i686 MinGW-w64 for the Relive lines.
 
 ```bash
 ./build.sh                                # Debug, all targets (Git Bash)

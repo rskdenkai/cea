@@ -246,6 +246,15 @@
                                 <ComboBox x:Name="UacSignCombo" Header="Signing" MinWidth="200" HorizontalAlignment="Left" SelectionChanged="OnUacSignChanged" />
                                 <TextBlock x:Name="UacHintText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" Text="" />
                                 <TextBox x:Name="UacFileNameBox" Header="File name" HorizontalAlignment="Stretch" />
+                                <TextBox x:Name="UacParametersBox" Header="Parameters" HorizontalAlignment="Stretch" />
+                                <Grid HorizontalAlignment="Stretch">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="UacOutputDirBox" Header="Output folder" HorizontalAlignment="Stretch" Grid.Column="0" />
+                                    <Button x:Name="BtnBrowseUacOutputDir" Click="OnBrowseUacOutputDirClick" Content="Browse" Grid.Column="1" VerticalAlignment="Bottom" Margin="8,0,0,0"  MinHeight="34"  ContentTemplate="{StaticResource WrapButtonContent}" />
+                                </Grid>
                                 <Grid HorizontalAlignment="Stretch">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />

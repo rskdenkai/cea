@@ -1882,6 +1882,9 @@ void MainWindow::ApplyTexts() {
   SetHeader(UacPublisherBox(), ToHString(locale_.Get(cea::keys::kUacPagePublisher)));
   SetHeader(UacSignCombo(), ToHString(locale_.Get(cea::keys::kUacPageSign)));
   SetHeader(UacFileNameBox(), ToHString(locale_.Get(cea::keys::kUacPageFileName)));
+  SetHeader(UacParametersBox(), ToHString(locale_.Get(cea::keys::kUacPageParameters)));
+  SetHeader(UacOutputDirBox(), ToHString(locale_.Get(cea::keys::kUacPageOutputDir)));
+  BtnBrowseUacOutputDir().Content(box_value(ToHString(locale_.Get(cea::keys::kButtonBrowse))));
   SetHeader(UacIconBox(), ToHString(locale_.Get(cea::keys::kUacPageIcon)));
   BtnBrowseUacIcon().Content(box_value(ToHString(locale_.Get(cea::keys::kButtonBrowse))));
   BtnGenerateUac().Content(box_value(ToHString(locale_.Get(cea::keys::kUacPageGenerate))));
@@ -2395,6 +2398,8 @@ void MainWindow::SyncControlsFromConfig() {
   UacPublisherBox().Text(ToHString(config_.uac_publisher));
   UacIconBox().Text(ToHString(cea::MakeIconSpec(config_.uac_icon, config_.uac_icon_index)));
   UacFileNameBox().Text(ToHString(config_.uac_file_name));
+  UacParametersBox().Text(ToHString(config_.uac_parameters));
+  UacOutputDirBox().Text(ToHString(config_.uac_output_dir));
   UacSignCombo().SelectedIndex(ComboDisplayIndex(
       UacSignCombo(),
       config_.uac_blocked_prompt ? 2 : (config_.uac_signed ? 1 : 0)));
@@ -2630,6 +2635,8 @@ void MainWindow::ReadControlsToConfig() {
   { std::string p; int i; cea::ParseIconSpec(FromHString(UacIconBox().Text()), &p, &i);
     config_.uac_icon = p; config_.uac_icon_index = i; }
   config_.uac_file_name = FromHString(UacFileNameBox().Text());
+  config_.uac_parameters = FromHString(UacParametersBox().Text());
+  config_.uac_output_dir = FromHString(UacOutputDirBox().Text());
   const int uac_sign = ComboSourceIndex(UacSignCombo(),
                                        UacSignCombo().SelectedIndex());
   config_.uac_signed = uac_sign == 1;
@@ -4351,14 +4358,26 @@ void MainWindow::ApplyUacSignState() {
   const int choice = ComboSourceIndex(UacSignCombo(),
                                       UacSignCombo().SelectedIndex());
   const bool sign = choice == 1;
-  /* The blocked refusal only paints the file name, so every other custom
-     field stays grey there; the signed variant is the only one that shows
-     display name, publisher and icon. */
+  /* The consent UI only paints a custom icon for the signed variant; every
+     other custom field stays grey for unsigned and blocked prompts. */
   SetAnimatedEnabled(UacDisplayNameBox(), admin && sign);
   SetAnimatedEnabled(UacPublisherBox(), admin && sign);
   SetAnimatedEnabled(UacIconBox(), admin && sign);
   SetAnimatedEnabled(BtnBrowseUacIcon(), admin && sign);
-  SetAnimatedEnabled(UacFileNameBox(), admin && !sign);
+  // The file name applies to every UAC variant, including signed prompts.
+  SetAnimatedEnabled(UacFileNameBox(), admin);
+  // Parameters apply to every UAC type; empty shows no arguments.
+  SetAnimatedEnabled(UacParametersBox(), admin);
+  // The output folder applies to every UAC variant, not only blocked prompts.
+  SetAnimatedEnabled(UacOutputDirBox(), admin);
+  SetAnimatedEnabled(BtnBrowseUacOutputDir(), admin);
+}
+
+void MainWindow::OnBrowseUacOutputDirClick(
+    winrt::Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+  const std::wstring selected = PickFolderPath(
+      cea::Utf8ToWide(locale_.Get(cea::keys::kUacPageOutputDir)));
+  if (!selected.empty()) UacOutputDirBox().Text(selected);
 }
 
 void MainWindow::OnUacSignChanged(
@@ -4388,6 +4407,8 @@ void MainWindow::OnGenerateUacClick(winrt::Windows::Foundation::IInspectable con
   options.icon_path = config_.uac_icon;
   options.icon_index = config_.uac_icon_index;
   options.file_name = config_.uac_file_name;
+  options.output_dir = config_.uac_output_dir;
+  options.parameters = config_.uac_parameters;
   options.sign = config_.uac_signed && !config_.uac_blocked_prompt;
   options.blocked_prompt = config_.uac_blocked_prompt;
   cea::UacSampleResult result;

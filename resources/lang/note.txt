@@ -1,0 +1,10 @@
+ 1. Search for "" in the file to find untranslated strings if you're updating translation, then delete the comment after finished one language key.
+ 2. Don't forget to edit metadata:
+        translator: Translator (separate multiple names with commas)
+        language: Language (localized name)
+        font: UI font
+        font-fallback: Fallback font for Western text
+ 3. For these strings, translate them to match the classic Windows dialog phrasing ("xxx has stopped working"):
+        special.stop_collapsed, special.stop_content, special.stop_detail, special.stop_expanded, special.stop_instruction, special.stop_option1, special.stop_option2, special.stop_option3
+ 4. For these strings, translate them to match the classic Windows dialog phrasing ("xxx is not responding"):
+        special.no_response_content, special.no_response_instruction, special.no_response_option1, special.no_response_option2, special.no_response_option3

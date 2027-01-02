@@ -15,7 +15,7 @@
 | --- | --- | --- | --- |
 | Modern | 僅 x64 | Windows 10 (1809+) / 11 | WinUI `core/modern/modern.exe` |
 | Legacy | x86 與 x64 | Windows Vista ~ 10 (1809 以前) | Win32 `core/legacy/legacy.exe` |
-| Relive | 僅 x86 | Windows 2000 / XP | Win32 `core/relive.exe` |
+| Relive | 僅 x86 | Windows 2000 / XP | Win32 `relive.exe` |
 | ReliveEX | 僅 x86 | Windows 9x / NT 4.0 | 開發中 |
 
 > Developer／Insider 版本未經詳細測試，並非主要開發目標。基本功能應可正常運作，但不保證完整。
@@ -28,17 +28,11 @@
 
 ## 執行
 
-請至 Releases 下載。
+請至 Releases 下載 `CEA_x.xx.zip`，執行 `CEA.exe`。單一壓縮包涵蓋 Windows 2000 ~ 11，通用 x86 啟動器會依系統派發 Modern、Legacy 或 Relive。
 
-> Windows 11，以及 Windows 2000 ~ Windows 10 (1809 以前)：
-> 
-> 直接下載 `CEA_x.xx.zip` 即可。
+Windows 10 (1809+) 需要 Windows App Runtime 時，啟動器會自 Microsoft 官方網站下載安裝，不隨附 MSIX。
 
-> Windows 10 (1809+)：
-> 
-> 建議使用 `CEA_x.xx_runtime.zip`，或手動安裝 `Windows App Runtime 2.x（MSIX 套件 ≥ 2.7.2.0）`。
-
-執行 `CEA.exe`，三線共用 `config.ini`。
+各版共用 `config.ini`。
 
 - `CEA.exe -modern` — 強制使用 WinUI 3
 - `CEA.exe -win32` — 強制使用 Legacy 前端
@@ -54,7 +48,7 @@ CEA 本身包含螢幕擷取、桌布與桌面圖示調整、登錄檔設定及�
 
 ## 建置
 
-需要 CMake 4.3+、Ninja、MinGW-w64（x86_64 與 i686），以及 MSVC＋Windows App SDK（供 WinUI 3 使用）。
+需要 CMake 4.3+、MSVC（VS 18 2026 / v145）＋Windows App SDK（供 WinUI 3 使用），以及 i686 MinGW-w64（供 Relive 線使用）。
 
 ```bash
 ./build.sh                                # Debug，全部目標（Git Bash）

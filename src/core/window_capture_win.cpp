@@ -2,6 +2,7 @@
 
 #include "capture_naming.h"
 #include "composite.h"
+#include "diag_log.h"
 #include "dynamic_library.h"
 #include "image_buffer.h"
 #include "png_writer.h"
@@ -269,7 +270,11 @@ void BringToFront(HWND hwnd) {
 void RefreshBackdrop(HWND backdrop, unsigned int settle_ms = 40) {
   ::InvalidateRect(backdrop, 0, FALSE);
   ::UpdateWindow(backdrop);
+  // Aero presents window changes on the DWM clock; wait for that frame before
+  // a display-DC grab, or both mattes can show the same (stale) composited frame.
+  SyncComposition();
   ::Sleep(settle_ms);
+  SyncComposition();
 }
 
 /* The shell fades balloons and toasts by lowering the layered-window alpha.
@@ -476,7 +481,7 @@ bool GrabTargetRegion(HWND backdrop, HWND focus_stealer,
   if (rw <= 0 || rh <= 0 || w <= 0 || h <= 0) return false;
   if (focus_stealer) ::ShowWindow(focus_stealer, SW_HIDE);
   if (backdrop) ::ShowWindow(backdrop, SW_SHOWNOACTIVATE);
-  ::GdiFlush();
+  SyncComposition();
   ::Sleep(settle);
 
   RgbaImage white;
@@ -513,7 +518,7 @@ bool GrabTargetRegion(HWND backdrop, HWND focus_stealer,
   RgbaImage shot;
   if (!matte) {
     if (backdrop) ::ShowWindow(backdrop, SW_HIDE);
-    ::GdiFlush();
+    SyncComposition();
     ::Sleep(settle);
   }
   if (!matte && !GrabScreenRect(bounds.left, bounds.top, w, h, &shot)) {
@@ -1104,6 +1109,8 @@ Status CaptureWindowVariants(const std::string& output_dir,
     }
     ::ShowWindow(backdrop, SW_SHOWNOACTIVATE);
     backdrop_ok = true;
+    // The z-order change above is composited asynchronously on Vista/7 Aero.
+    if (SyncComposition()) ::Sleep(40);
   } else {
     Note(&diag, "backdrop window unavailable");
   }
@@ -1113,8 +1120,22 @@ Status CaptureWindowVariants(const std::string& output_dir,
   bool have_active = false;
   bool have_inactive = false;
   if (backdrop_ok) {
-    have_active = CaptureTransparent(backdrop, region, hwnd, transient,
-                                     &active_raw, &diag);
+    // Overlay selection destroys a full-screen layered window immediately
+    // before the mattes; on Aero the compositor can still be a frame behind.
+    // One extra synchronized pass is cheaper than falling back to an opaque
+    // direct grab (which leaks the wallpaper into the PNG).
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      if (attempt) {
+        const bool synced = SyncComposition();
+        if (synced) ::Sleep(80);
+        Note(&diag, "compositor matte retry");
+        DiagLogf("CAPTURE", "matte retry %d dwm_sync=%d", attempt,
+                 synced ? 1 : 0);
+      }
+      have_active = CaptureTransparent(backdrop, region, hwnd, transient,
+                                       &active_raw, &diag);
+      if (have_active && OpaqueRatio(active_raw) >= 0.05) break;
+    }
     if (!transient && (options.save_inactive_dark ||
                        options.save_inactive_light ||
                        options.save_inactive_transparent)) {

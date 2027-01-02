@@ -7,6 +7,7 @@
   X(CEA_RES_LOCALE_ZH_CN, "zh-CN.json") \
   X(CEA_RES_LOCALE_EN_US, "en-US.json") \
   X(CEA_RES_LOCALE_JA_JP, "ja-JP.json") \
+  X(CEA_RES_LOCALE_NOTE, "note.txt") \
   X(CEA_RES_VERSION, "version.txt") \
   X(CEA_RES_APP_ICON, "Square150x150Logo.scale-200.png") \
   X(CEA_RES_RGBA_APP_WIN32, "app_win32.rgba") \

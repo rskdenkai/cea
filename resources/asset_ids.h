@@ -8,6 +8,7 @@
 #define CEA_RES_LOCALE_EN_US             1003
 #define CEA_RES_VERSION                  1004
 #define CEA_RES_LOCALE_JA_JP             1005
+#define CEA_RES_LOCALE_NOTE              1006
 #define CEA_RES_AUTHOR                   1010
 #define CEA_RES_CONTRIBUTORS             1011
 #define CEA_RES_THANKS                   1012

@@ -1,4 +1,6 @@
 #include "overlay_select_win.h"
+#include "diag_log.h"
+#include "screen_grab.h"
 #include "window_capture_win.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -196,6 +198,14 @@ void* SelectWindowWithOverlay(void* app_window_to_hide,
     // Restoring focus would close a toast/balloon the user just picked.
     if (!cea::IsTransientWindow(reinterpret_cast<void*>(state.selected)))
       ::SetForegroundWindow(app_window);
+  }
+  // On Vista/7 Aero the full-screen layered overlay is removed by the DWM on
+  // its next composition frame. Wait for it here so the caller's first matte
+  // grab does not read a stale composite that still contains the wallpaper.
+  if (cea::SyncComposition()) {
+    ::Sleep(30);
+    cea::SyncComposition();
+    cea::DiagLogf("CAPTURE", "overlay selection: DWM composition synced");
   }
   if (diagnostic && state.cancelled) *diagnostic = "overlay selection cancelled";
   return reinterpret_cast<void*>(state.selected);

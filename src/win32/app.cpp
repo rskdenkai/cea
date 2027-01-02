@@ -350,6 +350,8 @@ void Win32App::OnGenerateUac() {
   options.icon_path = config_.uac_icon;
   options.icon_index = config_.uac_icon_index;
   options.file_name = config_.uac_file_name;
+  options.output_dir = config_.uac_output_dir;
+  options.parameters = config_.uac_parameters;
   options.sign = config_.uac_signed && !config_.uac_blocked_prompt;
   options.blocked_prompt = config_.uac_blocked_prompt;
   UacSampleResult result;

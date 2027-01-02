@@ -92,6 +92,7 @@ enum {
   kIdEditUacName = 1200, kIdEditUacPublisher, kIdComboUacSign,
   kIdBtnGenerateUac, kIdEditUacIcon, kIdBtnBrowseUacIcon,
   kIdBtnUacRestartAdmin, kIdEditUacFileName,
+  kIdEditUacOutputDir, kIdBtnBrowseUacOutputDir,
   kIdBtnToastExportTpl = 1210, kIdBtnToastImportTpl,
   kIdBtnBalloonExportTpl, kIdBtnBalloonImportTpl,
   kIdBtnDialogExportTpl, kIdBtnDialogImportTpl,
@@ -103,7 +104,10 @@ enum {
   kIdBtnPrepareLocale = 1240, kIdBtnResetSettings,
   kIdToggleConfirmExit = 1243, kIdComboCloseAction = 1244,
   kIdToggleDesktopTextShadow = 1250, kIdComboLayoutDirection,
-  kIdToggleKeepCeaVisible, kIdToggleShowAttribution
+  kIdToggleKeepCeaVisible, kIdToggleShowAttribution,
+  // The UAC block (1200..1209) is full; use a free slot instead of shifting
+  // the toast/balloon/dialog template ids that start at 1210.
+  kIdEditUacParameters = 1216
 };
 
 enum { kPageHome = 0, kPageDialog, kPageToast, kPageBalloon,
@@ -484,7 +488,9 @@ Theme Palette() {
   return t;
 }
 
-struct Fonts { HFONT ui, bold, small, title, subtitle, italic; };
+// "small" is a macro in the Windows SDK (rpcndr.h: #define small char), which
+// MSVC pulls in through windows.h; keep the font member name distinct.
+struct Fonts { HFONT ui, bold, small_ui, title, subtitle, italic; };
 Fonts g_fonts;
 std::wstring g_ui_font_face;
 std::wstring LocaleUiFontFace() {
@@ -529,13 +535,13 @@ void MakeFonts() {
   g_ui_font_face = LocaleUiFontFace();
   g_fonts.ui = MakeFont(14, FW_NORMAL, false);
   g_fonts.bold = MakeFont(14, FW_SEMIBOLD, false);
-  g_fonts.small = MakeFont(12, FW_NORMAL, false);
+  g_fonts.small_ui = MakeFont(12, FW_NORMAL, false);
   g_fonts.title = MakeFont(24, FW_SEMIBOLD, false);
   g_fonts.subtitle = MakeFont(13, FW_NORMAL, false);
   g_fonts.italic = MakeFont(14, FW_NORMAL, true);
 }
 void RebuildUiFonts() {
-  const HFONT old[] = {g_fonts.ui, g_fonts.bold, g_fonts.small,
+  const HFONT old[] = {g_fonts.ui, g_fonts.bold, g_fonts.small_ui,
                        g_fonts.title, g_fonts.subtitle, g_fonts.italic};
   MakeFonts();
   for (std::map<int, HWND>::const_iterator it = g_controls.begin();
@@ -1319,7 +1325,14 @@ void BuildDialog(Layout& L) {
   if(generic){
     AddField(L,p,kIdEditDialogTitle,kEdit,in,yy,full,S(28),
              (stopped||no_response)?keys::kSpecialProgram:keys::kWindowDialogTitle); yy+=S(62);
-    AddField(L,p,kIdEditDialogInstruction,kEdit,in,yy,full,S(28),keys::kWindowDialogInstruction); yy+=S(62);
+    /*
+     The instruction line belongs to the custom / TaskDialog window, which
+     needs Vista or later. Relive and ReliveEX run on XP and earlier, so that
+     field is always disabled there; drop it from the layout entirely.
+    */
+    if(!g_classic){
+      AddField(L,p,kIdEditDialogInstruction,kEdit,in,yy,full,S(28),keys::kWindowDialogInstruction); yy+=S(62);
+    }
     AddField(L,p,kIdEditDialogContent,kEdit,in,yy,full,S(64),keys::kWindowDialogContent,1); yy+=S(98);
   }
   /*
@@ -1515,7 +1528,7 @@ void BuildUac(Layout& L) {
   const bool need_admin=UacNeedsElevation();
   const int hint_h=need_admin?S(70):0;
   int y=y0+hint_h;
-  AddCard(L,p,0,y0,L.content_w,S(450)+hint_h);
+  AddCard(L,p,0,y0,L.content_w,S(574)+hint_h);
   if(need_admin){
     /*
      Hint text is a single compact line: keep it close to the action button
@@ -1539,6 +1552,9 @@ void BuildUac(Layout& L) {
              DT_LEFT|DT_TOP|DT_WORDBREAK);
   yy+=S(102);
   AddField(L,p,kIdEditUacFileName,kEdit,in,yy,full,S(28),keys::kUacPageFileName); yy+=S(62);
+  AddField(L,p,kIdEditUacParameters,kEdit,in,yy,full,S(28),keys::kUacPageParameters); yy+=S(62);
+  AddField(L,p,kIdEditUacOutputDir,kEdit,in,yy,full-S(90),S(28),keys::kUacPageOutputDir);
+  AddCtl(L,p,kIdBtnBrowseUacOutputDir,kButton,in+full-S(80),yy+S(20),S(80),S(28),keys::kButtonBrowse); yy+=S(62);
   AddField(L,p,kIdEditUacIcon,kEdit,in,yy,full-S(90),S(28),keys::kUacPageIcon);
   AddCtl(L,p,kIdBtnBrowseUacIcon,kButton,in+full-S(80),yy+S(20),S(80),S(28),keys::kButtonPickIcon); yy+=S(62);
   AddCtl(L,p,kIdBtnGenerateUac,kButton,in,yy,S(200),S(34),keys::kUacPageGenerate,true);
@@ -2495,6 +2511,8 @@ void SyncControls(){
   SetTextOf(kIdEditUacPublisher,Utf8ToWide(c.uac_publisher));
   SetTextOf(kIdEditUacIcon,Utf8ToWide(MakeIconSpec(c.uac_icon,c.uac_icon_index)));
   SetTextOf(kIdEditUacFileName,Utf8ToWide(c.uac_file_name));
+  SetTextOf(kIdEditUacParameters,Utf8ToWide(c.uac_parameters));
+  SetTextOf(kIdEditUacOutputDir,Utf8ToWide(c.uac_output_dir));
   SetSel(kIdComboUacSign,c.uac_blocked_prompt?2:(c.uac_signed?1:0));
   SetChecked(kIdToggleShotCursor,o.capture_cursor);
   SetChecked(kIdToggleShotClipboard,o.save_to_clipboard);
@@ -2562,7 +2580,10 @@ void ReadControls(AppConfig* c){
   }
   if(StoppedTitleField())c->special_program=TextOf(kIdEditDialogTitle);
   else c->dialog_title=TextOf(kIdEditDialogTitle);
-  c->dialog_instruction=TextOf(kIdEditDialogInstruction);
+  // Keep the shared config.ini value intact on Relive lines, where the field
+  // is not part of the layout.
+  if(Ctl(kIdEditDialogInstruction))
+    c->dialog_instruction=TextOf(kIdEditDialogInstruction);
   c->dialog_content=TextOf(kIdEditDialogContent);
   const int buttons=SelOf(kIdComboDialogButtons);
   if(buttons>=0&&buttons<4)c->dialog_buttons=kButtonKinds[buttons];
@@ -2637,6 +2658,8 @@ void ReadControls(AppConfig* c){
   {std::string p;int ix;ParseIconSpec(TextOf(kIdEditUacIcon),&p,&ix);
    c->uac_icon=p; c->uac_icon_index=ix;}
   c->uac_file_name=TextOf(kIdEditUacFileName);
+  c->uac_parameters=TextOf(kIdEditUacParameters);
+  c->uac_output_dir=TextOf(kIdEditUacOutputDir);
   const int uac_sign=SelOf(kIdComboUacSign);
   c->uac_signed=(uac_sign==1);
   c->uac_blocked_prompt=(uac_sign==2);
@@ -3061,6 +3084,7 @@ void HandleButton(int id){
       }
       break;}
     case kIdBtnBrowseOutputDir:{const std::wstring f=PickFolder();if(!f.empty())SetTextOf(kIdEditOutputDir,f);break;}
+    case kIdBtnBrowseUacOutputDir:{const std::wstring f=PickFolder();if(!f.empty())SetTextOf(kIdEditUacOutputDir,f);break;}
     case kIdBtnOpenFolder:{const std::string d=TextOf(kIdEditOutputDir);
       ::ShellExecuteW(g_hwnd,L"open",Utf8ToWide(d.empty()?std::string("."):d).c_str(),0,0,SW_SHOWNORMAL);break;}
     case kIdBtnSave: SaveSettings(); break;
@@ -3358,7 +3382,7 @@ void DrawNameHint(HDC dc,const Theme& t,int ox,int oy){
     for(std::size_t k=0;k<lines.size();++k){
       RECT r={box.left+S(8),box.top+S(8)+static_cast<int>(k)*S(18),
               box.right-S(8),box.top+S(8)+(static_cast<int>(k)+1)*S(18)};
-      DrawTxt(dc,lines[k],r,k==1?t.text:t.muted,g_fonts.small,
+      DrawTxt(dc,lines[k],r,k==1?t.text:t.muted,g_fonts.small_ui,
               DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
     break;
@@ -3433,7 +3457,7 @@ void Paint(HDC target,int cw,int ch){
   for(std::size_t i=0;i<L.labels.size();++i){
     const Label& l=L.labels[i]; if(l.page!=g_page)continue;
     RECT r={ox+l.x,oy+l.y,ox+l.x+l.w,oy+l.y+l.h};
-    HFONT f=l.bold?(l.px>=20?g_fonts.title:g_fonts.bold):(l.px<=12?g_fonts.small:g_fonts.ui);
+    HFONT f=l.bold?(l.px>=20?g_fonts.title:g_fonts.bold):(l.px<=12?g_fonts.small_ui:g_fonts.ui);
     const std::wstring text=l.formatted
         ? Utf8ToWide(g_self->locale()->Format(
               l.key,g_self->locale()->Get(keys::kMetaTranslator)))
@@ -3454,7 +3478,7 @@ void Paint(HDC target,int cw,int ch){
     RECT ver={name.left,oy+S(188),name.right,oy+S(210)};
     const std::string app_version=EmbeddedVersion();
     DrawTxt(dc,T(keys::kAboutVersion)+(app_version.empty()?std::wstring():
-            std::wstring(L" ")+Utf8ToWide(app_version)),ver,t.muted,g_fonts.small,
+            std::wstring(L" ")+Utf8ToWide(app_version)),ver,t.muted,g_fonts.small_ui,
             DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     int y=oy+S(240);
     const char* headers[4]={keys::kAboutAuthors,keys::kAboutTrailblazers,
@@ -3505,7 +3529,7 @@ void Paint(HDC target,int cw,int ch){
           if(has_description){
             RECT desc={text_left,by+name_h,text_right,by+name_h+desc_h};
             DrawMarqueeText(dc,desc,description,t.muted,
-                    g_fonts.small,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
+                    g_fonts.small_ui,DT_LEFT|DT_VCENTER|DT_SINGLELINE,true);
           }
           int lx=g_rtl?text_right:text_left;
           const int ly=by+name_h+(has_description?desc_h:0);
@@ -3515,26 +3539,26 @@ void Paint(HDC target,int cw,int ch){
               if(g_rtl){
                 lx-=link_gap;
                 RECT sep={lx-sep_w,ly,lx,ly+S(20)};
-                DrawTxt(dc,L"|",sep,t.muted,g_fonts.small,
+                DrawTxt(dc,L"|",sep,t.muted,g_fonts.small_ui,
                         DT_CENTER|DT_VCENTER|DT_SINGLELINE);
                 lx-=sep_w+link_gap;
               } else {
                 lx+=link_gap;
                 RECT sep={lx,ly,lx+sep_w,ly+S(20)};
-                DrawTxt(dc,L"|",sep,t.muted,g_fonts.small,
+                DrawTxt(dc,L"|",sep,t.muted,g_fonts.small_ui,
                         DT_CENTER|DT_VCENTER|DT_SINGLELINE);
                 lx+=sep_w+link_gap;
               }
             }
             const std::wstring label=Utf8ToWide(en.url_names[k]);
-            HFONT old=reinterpret_cast<HFONT>(::SelectObject(dc,g_fonts.small));
+            HFONT old=reinterpret_cast<HFONT>(::SelectObject(dc,g_fonts.small_ui));
             SIZE sz={0,0};
             ::GetTextExtentPoint32W(dc,label.c_str(),static_cast<int>(label.size()),&sz);
             ::SelectObject(dc,old);
             const int w=sz.cx;
             RECT lr=g_rtl?RECT{lx-w,ly,lx,ly+S(20)}
                          :RECT{lx,ly,lx+w,ly+S(20)};
-            DrawTxt(dc,label,lr,t.accent,g_fonts.small,
+            DrawTxt(dc,label,lr,t.accent,g_fonts.small_ui,
                     DT_LEFT|DT_VCENTER|DT_SINGLELINE);
             if(lr.top>=L.content_y&&lr.bottom<=L.content_y+L.content_h&&
                lr.left>=L.content_x&&lr.right<=L.content_x+L.content_w){
@@ -3554,7 +3578,7 @@ void Paint(HDC target,int cw,int ch){
     RECT bar={0,bar_top,cw,ch}; FillRect2(dc,bar,t.status_bg);
     RECT line={0,bar_top,cw,bar_top+1}; FillRect2(dc,line,t.line);
     RECT text={S(16),bar_top,cw-S(16),ch};
-    DrawTxt(dc,g_status,text,t.muted,g_fonts.small,
+    DrawTxt(dc,g_status,text,t.muted,g_fonts.small_ui,
             DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
   }
   ::BitBlt(target,0,0,cw,ch,dc,0,0,SRCCOPY);
@@ -3573,7 +3597,7 @@ LRESULT CALLBACK FrameOverlayProc(HWND hwnd,UINT message,WPARAM wparam,
       RECT bar={0,bar_top,r.right,r.bottom}; FillRect2(dc,bar,t.status_bg);
       RECT line={0,bar_top,r.right,bar_top+1}; FillRect2(dc,line,t.line);
       RECT text={S(16),bar_top,r.right-S(16),r.bottom};
-      DrawTxt(dc,g_status,text,t.muted,g_fonts.small,
+      DrawTxt(dc,g_status,text,t.muted,g_fonts.small_ui,
               DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
     ::EndPaint(hwnd,&ps); return 0;
@@ -3649,17 +3673,26 @@ void ApplyUacSignState(const AppConfig* cfg){
   */
   const bool admin=!UacNeedsElevation();
   const bool sign=cfg->uac_signed&&!cfg->uac_blocked_prompt;
-  /* The blocked refusal only paints the file name, so every other custom
-     field stays grey there; the signed variant is the only one that shows
-     display name, publisher and icon. */
+  /* The consent UI only paints a custom icon for the signed variant; every
+     other custom field stays grey for unsigned and blocked prompts. */
   const int custom_ids[]={kIdEditUacName,kIdEditUacPublisher,
                           kIdEditUacIcon,kIdBtnBrowseUacIcon};
   for(std::size_t i=0;i<sizeof(custom_ids)/sizeof(custom_ids[0]);++i){
     HWND h=Ctl(custom_ids[i]);
     if(h)::EnableWindow(h,admin&&sign);
   }
+  // The file name applies to every UAC variant, including signed prompts.
   HWND file=Ctl(kIdEditUacFileName);
-  if(file)::EnableWindow(file,admin&&!sign);
+  if(file)::EnableWindow(file,admin);
+  // Command-line parameters apply to every UAC type; empty shows none.
+  HWND params=Ctl(kIdEditUacParameters);
+  if(params)::EnableWindow(params,admin);
+  // The output folder applies to every UAC variant, not only blocked prompts.
+  const int output_ids[]={kIdEditUacOutputDir,kIdBtnBrowseUacOutputDir};
+  for(std::size_t i=0;i<sizeof(output_ids)/sizeof(output_ids[0]);++i){
+    HWND h=Ctl(output_ids[i]);
+    if(h)::EnableWindow(h,admin);
+  }
   const int gated_ids[]={kIdComboUacSign,kIdBtnGenerateUac};
   for(std::size_t i=0;i<sizeof(gated_ids)/sizeof(gated_ids[0]);++i){
     HWND h=Ctl(gated_ids[i]);

@@ -44,6 +44,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
   void OnBrowseUacIconClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+  void OnBrowseUacOutputDirClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
   void OnUacSignChanged(winrt::Windows::Foundation::IInspectable const&,
                         winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
   void ApplyUacSignState();

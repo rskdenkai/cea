@@ -1,5 +1,7 @@
 #include "screen_grab.h"
 
+#include "dynamic_library.h"
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -190,6 +192,43 @@ bool GrabRectToRgba(HDC dc, int left, int top, int width, int height,
   ::DeleteObject(bitmap);
   ::DeleteDC(mem);
   return ok;
+}
+
+bool SyncComposition() {
+  ::GdiFlush();
+  typedef HRESULT(WINAPI* FnDwmFlush)();
+  typedef HRESULT(WINAPI* FnDwmIsCompositionEnabled)(BOOL*);
+  static DynamicLibrary dwmapi;
+  static FnDwmFlush flush = 0;
+  static FnDwmIsCompositionEnabled is_enabled = 0;
+  static bool probed = false;
+  if (!probed) {
+    probed = true;
+    if (dwmapi.Open("dwmapi.dll")) {
+      flush = dwmapi.ProcAs<FnDwmFlush>("DwmFlush");
+      is_enabled =
+          dwmapi.ProcAs<FnDwmIsCompositionEnabled>("DwmIsCompositionEnabled");
+    }
+  }
+  if (!flush || !is_enabled) return false;
+  BOOL enabled = FALSE;
+  if (FAILED(is_enabled(&enabled)) || !enabled) return false;
+  // Win8+ always composites, and older systems have no DWM at all. Restricting
+  // the wait keeps the timing of every other capture path unchanged.
+  OSVERSIONINFOA info;
+  ZeroMemory(&info, sizeof(info));
+  info.dwOSVersionInfoSize = sizeof(info);
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+  const bool ok = ::GetVersionExA(&info) != FALSE;
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+  if (!ok || info.dwMajorVersion != 6 || info.dwMinorVersion > 1) return false;
+  flush();
+  return true;
 }
 
 }  // namespace cea

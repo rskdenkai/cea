@@ -9,25 +9,19 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <tlhelp32.h>
+#include <wtsapi32.h>
 
 #include <cstdio>
 #include <cwchar>
 #include <string>
 #include <vector>
 
-namespace {
-
-typedef HRESULT(WINAPI* FnTaskDialogIndirect)(const TASKDIALOGCONFIG*, int*,
-                                              int*, BOOL*);
-typedef int(__stdcall* FnShMessageBoxCheck)(HWND, const wchar_t*, const wchar_t*,
-                                            unsigned int, int, const wchar_t*);
-typedef int(__stdcall* FnMsiMessageBox)(HWND, const wchar_t*, const wchar_t*,
+extern "C" int __stdcall MsiMessageBoxW(HWND, const wchar_t*, const wchar_t*,
                                         unsigned int, unsigned int);
-typedef int(__stdcall* FnWtsSendMessage)(void*, unsigned long, wchar_t*,
-                                         unsigned long, wchar_t*, unsigned long,
-                                         unsigned long, unsigned long,
-                                         unsigned long*, int);
+
+namespace {
 
 const TASKDIALOG_FLAGS kTdfSizeToContent =
     static_cast<TASKDIALOG_FLAGS>(0x01000000);
@@ -266,15 +260,6 @@ void ReleaseIcons() {
 }
 
 int ShowTaskDialog(const Options& options) {
-  HMODULE comctl = ::LoadLibraryW(L"comctl32.dll");
-  if (!comctl) return 0;
-  FnTaskDialogIndirect fn = reinterpret_cast<FnTaskDialogIndirect>(
-      ::GetProcAddress(comctl, "TaskDialogIndirect"));
-  if (!fn) {
-    ::FreeLibrary(comctl);
-    return 0;
-  }
-
   TASKDIALOGCONFIG cfg;
   ZeroMemory(&cfg, sizeof(cfg));
   cfg.cbSize = sizeof(cfg);
@@ -309,8 +294,7 @@ int ShowTaskDialog(const Options& options) {
   int button = 0;
   int radio = 0;
   BOOL verified = FALSE;
-  const HRESULT hr = fn(&cfg, &button, &radio, &verified);
-  ::FreeLibrary(comctl);
+  const HRESULT hr = ::TaskDialogIndirect(&cfg, &button, &radio, &verified);
   return SUCCEEDED(hr) ? button : 0;
 }
 
@@ -333,19 +317,10 @@ int ShowMessageBox(const Options& options) {
   g_hook = ::SetWindowsHookExW(WH_CBT, &CbtProc, 0, ::GetCurrentThreadId());
   int result = 0;
   if (options.api == L"SHMessageBoxCheck") {
-    HMODULE shlwapi = ::LoadLibraryW(L"shlwapi.dll");
-    FnShMessageBoxCheck fn = shlwapi
-        ? reinterpret_cast<FnShMessageBoxCheck>(
-              ::GetProcAddress(shlwapi, "SHMessageBoxCheckW"))
-        : 0;
-    if (fn) {
-      result = fn(ParseParent(options.parent), options.content.c_str(),
-                  options.title.c_str(), style, 0,
-                  L"CrazyErrorAsseter.CheckOnce");
-    } else {
-      result = ShowIndirect(options, style);
-    }
-    if (shlwapi) ::FreeLibrary(shlwapi);
+    result = ::SHMessageBoxCheckW(ParseParent(options.parent),
+                                  options.content.c_str(),
+                                  options.title.c_str(), style, 0,
+                                  L"CrazyErrorAsseter.CheckOnce");
   } else if (options.api == L"MessageBoxW") {
     result = ::MessageBoxW(ParseParent(options.parent),
                            options.content.c_str(), options.title.c_str(),
@@ -362,49 +337,34 @@ int ShowMsiMessageBox(const Options& options) {
   const unsigned int style = MessageBoxIconFlags(options.icon) |
       MessageBoxButtonFlags(options.buttons) |
       (g_body_icon ? MB_USERICON : 0);
-  HMODULE msi = ::LoadLibraryW(L"msi.dll");
-  FnMsiMessageBox fn = msi ? reinterpret_cast<FnMsiMessageBox>(
-      ::GetProcAddress(msi, "MsiMessageBoxW")) : 0;
-  if (!fn) {
-    if (msi) ::FreeLibrary(msi);
-    return ShowIndirect(options, style);
-  }
   g_hook = ::SetWindowsHookExW(WH_CBT, &CbtProc, 0, ::GetCurrentThreadId());
-  const int result = fn(ParseParent(options.parent), options.content.c_str(),
-                        options.title.c_str(), style, 0);
+  const int result = ::MsiMessageBoxW(ParseParent(options.parent),
+                                      options.content.c_str(),
+                                      options.title.c_str(), style, 0);
   if (g_hook) ::UnhookWindowsHookEx(g_hook);
   g_hook = 0;
-  ::FreeLibrary(msi);
   return result;
 }
 
 int ShowWtsMessage(const Options& options) {
-  HMODULE wts = ::LoadLibraryW(L"wtsapi32.dll");
-  FnWtsSendMessage fn = wts ? reinterpret_cast<FnWtsSendMessage>(
-      ::GetProcAddress(wts, "WTSSendMessageW")) : 0;
-  if (!fn) {
-    if (wts) ::FreeLibrary(wts);
-    return ShowIndirect(options, MessageBoxIconFlags(options.icon) |
-        MessageBoxButtonFlags(options.buttons));
-  }
   std::wstring title = options.title.empty()
       ? std::wstring(L"Crazy Error Asseter") : options.title;
   std::wstring body = options.content;
-  unsigned long response = 0;
-  const unsigned long kCurrentSession = 0xFFFFFFFF;
-  const unsigned int style = MessageBoxIconFlags(options.icon) |
+  DWORD response = 0;
+  const DWORD kCurrentSession = 0xFFFFFFFF;
+  const DWORD style = MessageBoxIconFlags(options.icon) |
       MessageBoxButtonFlags(options.buttons);
-  fn(0, kCurrentSession, &title[0],
-     static_cast<unsigned long>(title.size() * sizeof(wchar_t)), &body[0],
-     static_cast<unsigned long>(body.size() * sizeof(wchar_t)),
-     style, 0, &response, 1);
-  ::FreeLibrary(wts);
+  ::WTSSendMessageW(WTS_CURRENT_SERVER_HANDLE, kCurrentSession, &title[0],
+                    static_cast<DWORD>(title.size() * sizeof(wchar_t)),
+                    &body[0],
+                    static_cast<DWORD>(body.size() * sizeof(wchar_t)),
+                    style, 0, &response, TRUE);
   return static_cast<int>(response);
 }
 
 }
 
-int main() {
+int RunHost() {
   const Options options = ParseCommandLine();
   if (!options.launched_by_cea || !ParentIsCea()) return 0;
   PrepareIcons(options);
@@ -422,3 +382,13 @@ int main() {
   ReleaseIcons();
   return result;
 }
+
+#if defined(_MSC_VER)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  return RunHost();
+}
+#else
+int main() {
+  return RunHost();
+}
+#endif

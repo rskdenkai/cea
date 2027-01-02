@@ -1,15 +1,3 @@
-/*
- 1. Search for "" in the file to find untranslated strings if you're updating translation, then delete the comment after finished one language key.
- 2. Don't forget to edit metadata:
-        translator: Translator (separate multiple names with commas)
-        language: Language (localized name)
-        font: UI font
-        font-fallback: Fallback font for Western text
- 3. For these strings, translate them to match the classic Windows dialog phrasing ("xxx has stopped working"):
-        special.stop_collapsed, special.stop_content, special.stop_detail, special.stop_expanded, special.stop_instruction, special.stop_option1, special.stop_option2, special.stop_option3
- 4. For these strings, translate them to match the classic Windows dialog phrasing ("xxx is not responding"):
-        special.no_response_content, special.no_response_instruction, special.no_response_option1, special.no_response_option2, special.no_response_option3
-*/
 {
   "translator": "rskdenkai",
   "language": "繁體中文",
@@ -101,9 +89,9 @@
   "dialog.page.font_face": "文字字型",
   "dialog.page.font_pick": "選取字型",
   "dialog.page.font_reset": "重設字型",
-  "dialog.page.font_size": "字體大小",
+  "dialog.page.font_size": "字型大小",
   "dialog.page.font_size_default": "預設",
-  "dialog.page.font_summary": "字體：{0}，字體大小 {1}",
+  "dialog.page.font_summary": "字型：{0}，字型大小 {1}",
   "dialog.page.icon_custom": "自訂",
   "dialog.page.icon_error": "錯誤",
   "dialog.page.icon_file": "圖示檔案",
@@ -389,6 +377,8 @@
   "uac.page.blocked": "已封鎖程式",
   "uac.page.display_name": "顯示名稱",
   "uac.page.file_name": "檔案名稱",
+  "uac.page.output_dir": "輸出資料夾",
+  "uac.page.parameters": "參數",
   "uac.page.generate": "產生",
   "uac.page.hint": "未簽章僅顯示檔案名稱；已簽章顯示發行者；已封鎖顯示系統警告。",
   "uac.page.icon": "自訂圖示",

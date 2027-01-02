@@ -1,5 +1,5 @@
 /*
- CEA.exe is the x86 universal entry point (Win2000~11).
+ CEA.exe is the x86 universal entry point (Win2000~11), built with i686 MinGW.
  Win10 1809+ x64 -> Modern; Vista~8.1 x64 -> native Win32; Vista~8.1 x86 -> in-process Win32; Win2000~XP -> Relive.
  -win32 / -relive force the in-process front ends for testing.
 */
@@ -11,6 +11,7 @@
 #include "../core/single_instance.h"
 #include "../core/dynamic_library.h"
 #include "../core/os_version.h"
+#include "../core/uac_sign.h"
 #include "../core/ui_keys.h"
 #include "../core/win_text.h"
 #include "../relive/app.h"
@@ -22,18 +23,17 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <urlmon.h>
-
 #include <cstdio>
 #include <string>
 #include <vector>
 
 namespace {
 
+#if !defined(CEA_RELIVE_DIRECT) && !defined(CEA_WIN32_DIRECT)
 int LaunchFrontEnd(const std::wstring& exe);
 void LaunchLog(const std::string& text);
-bool RunHiddenProcess(const std::wstring& exe, const std::wstring& params,
-                      DWORD timeout_ms, bool* exited, DWORD* exit_code);
-std::wstring RuntimePackageChecks();
+bool RunInstallerProcess(const std::wstring& exe, const std::wstring& params,
+                         DWORD timeout_ms, bool* exited, DWORD* exit_code);
 std::wstring TempFilePath(const wchar_t* name);
 
 const wchar_t kProgressClass[] = L"CEA_RuntimeProgress_W";
@@ -67,6 +67,7 @@ struct RuntimeError {
   std::string detail;
   RuntimeError() : kind(kRuntimeErrorNone), code(0) {}
 };
+#endif
 
 cea::OsVersion ReadOsVersion() {
   typedef long(__stdcall* FnRtlGetVersion)(OSVERSIONINFOW*);
@@ -184,6 +185,7 @@ void CloseChildJob() {
   }
 }
 
+#if !defined(CEA_RELIVE_DIRECT) && !defined(CEA_WIN32_DIRECT)
 // IsWow64Process is XP+; a missing export means a 32-bit OS. Never launch the x64 front ends from WOW64 on a 32-bit OS.
 bool Is64BitOs() {
 #if defined(_WIN64)
@@ -199,6 +201,7 @@ bool Is64BitOs() {
   return wow64 != FALSE;
 #endif
 }
+#endif
 
 bool HasFlag(int argc, char** argv, const std::string& wanted) {
   for (int i = 1; i < argc; ++i) {
@@ -211,156 +214,109 @@ bool HasFlag(int argc, char** argv, const std::string& wanted) {
   return false;
 }
 
-// sysnative is the WOW64 alias for native System32, so Add-AppxPackage runs in the 64-bit PowerShell host.
-std::wstring PowerShellHost() {
-  wchar_t win[MAX_PATH];
-  const DWORD length = ::GetWindowsDirectoryW(win, MAX_PATH);
-  if (length > 0 && length < MAX_PATH) {
-    const std::wstring native =
-        std::wstring(win, length) +
-        L"\\sysnative\\WindowsPowerShell\\v1.0\\powershell.exe";
-    if (FileExists(native)) return native;
-  }
-  return L"powershell.exe";
-}
-
-/*
- Windows App SDK deployment guide for unpackaged apps: the Framework, Main,
- Singleton and DDLM MSIX packages are deployed per user with Add-AppxPackage.
- Sideloading must be enabled on Win10 <= 1909. The launcher never elevates
- here: a per-user deployment needs no UAC prompt and no console window.
-*/
-std::wstring RuntimeInstallParameters(const std::wstring& runtime_dir) {
-  const std::wstring msix_dir = runtime_dir + L"\\win10-x64";
-  std::wstring script =
-      L"$log = Join-Path $env:TEMP 'CEA_runtime_install.log'; "
-      L"$progress = Join-Path $env:TEMP 'CEA_runtime_progress.txt'; "
-      L"function W($m) { $m | Out-File -Append -Encoding utf8 $log }; "
-      L"try { "
-      L"W ('--- ' + (Get-Date) + ' user=' + "
-      L"[Security.Principal.WindowsIdentity]::GetCurrent().Name); "
-      L"$unlock = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\"
-      L"AppModelUnlock'; "
-      L"try { if (-not (Test-Path $unlock)) { "
-      L"New-Item -Path $unlock -Force | Out-Null }; "
-      L"New-ItemProperty -Path $unlock -Name AllowAllTrustedApps -Value 1 "
-      L"-PropertyType DWord -Force | Out-Null; W 'sideloading: on' } "
-      L"catch { W ('sideloading: ' + $Error[0]) }; "
-      L"$pkgs = @(Get-ChildItem '";
-  script += msix_dir;
-  script += L"\\*.msix' | Sort-Object Name); "
-            L"W ('packages: ' + $pkgs.Count); "
-            L"$total = $pkgs.Count; $i = 0; "
-            L"Set-Content -Path $progress -Value ('0/' + $total); "
-            L"foreach ($pkg in $pkgs) { "
-            L"try { Add-AppxPackage -Path $pkg.FullName -ErrorAction Stop; "
-            L"W ('added ' + $pkg.Name) } "
-            L"catch { W ('add ' + $pkg.Name + ': ' + $Error[0]) }; "
-            L"$i++; Set-Content -Path $progress -Value "
-            L"($i.ToString() + '/' + $total.ToString()) }; ";
-  script += RuntimePackageChecks();
-  script +=
-      L"W ('verify framework=' + $fw.Count + ' main=' + $mn.Count + "
-      L"' singleton=' + $sg.Count + ' ddlm=' + $dl.Count); "
-      L"if ($fw.Count -eq 0 -or $mn.Count -eq 0 -or $sg.Count -eq 0 "
-      L"-or $dl.Count -eq 0) { exit 1 } "
-      L"} catch { W ('error: ' + $Error[0]); exit 1 }";
-  return std::wstring(
-      L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"") +
-      script + L"\"";
-}
+#if !defined(CEA_RELIVE_DIRECT) && !defined(CEA_WIN32_DIRECT)
 
 /*
  An installer can exit 0 while the deployment silently failed (a package
  already in use, an all-users provisioning denial, a partially registered
  framework). Only the four packages the 2.7.2 bootstrapper actually needs
  decide success; the progress bar must never reach 100% on a false positive.
+ Query them natively via GetPackagesByPackageFamily instead of spawning
+ PowerShell.
 */
-std::wstring RuntimePackageChecks() {
-  return L"$fw = @(Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2' "
-         L"| Where-Object { $_.Version -ge [version]'2.7.2.0' -and "
-         L"$_.Architecture -eq 'X64' }); "
-         L"$mn = @(Get-AppxPackage -Name "
-         L"'MicrosoftCorporationII.WinAppRuntime.Main.2' | Where-Object "
-         L"{ $_.Version -ge [version]'2.7.2.0' }); "
-         L"$sg = @(Get-AppxPackage -Name "
-         L"'MicrosoftCorporationII.WinAppRuntime.Singleton' | Where-Object "
-         L"{ $_.Version -ge [version]'8002.7.2.0' }); "
-         L"$dl = @(Get-AppxPackage -Name "
-         L"'Microsoft.WinAppRuntime.DDLM.2.7.2.0-x6'); ";
+struct CeaPkgVersion {
+  unsigned int a, b, c, d;
+  CeaPkgVersion(unsigned int ma, unsigned int mi, unsigned int bu,
+                unsigned int rv) : a(ma), b(mi), c(bu), d(rv) {}
+};
+
+bool VersionAtLeast(const CeaPkgVersion& v, const CeaPkgVersion& min) {
+  if (v.a != min.a) return v.a > min.a;
+  if (v.b != min.b) return v.b > min.b;
+  if (v.c != min.c) return v.c > min.c;
+  return v.d >= min.d;
 }
 
-std::wstring RuntimeVerifyParameters() {
-  std::wstring script =
-      L"$log = Join-Path $env:TEMP 'CEA_runtime_install.log'; "
-      L"function W($m) { $m | Out-File -Append -Encoding utf8 $log }; "
-      L"try { ";
-  script += RuntimePackageChecks();
-  script +=
-      L"W ('--- verify framework=' + $fw.Count + ' main=' + $mn.Count + "
-      L"' singleton=' + $sg.Count + ' ddlm=' + $dl.Count); "
-      L"if ($fw.Count -eq 0 -or $mn.Count -eq 0 -or $sg.Count -eq 0 "
-      L"-or $dl.Count -eq 0) { exit 1 } "
-      L"} catch { W ('verify error: ' + $Error[0]); exit 1 }";
-  return std::wstring(
-      L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"") +
-      script + L"\"";
-}
-
-/* Keep the last "verify framework=... " line so the error names the missing
-   component instead of only saying that the packages were not found. */
-std::string LastVerifySummary() {
-  HANDLE file = ::CreateFileW(TempFilePath(L"CEA_runtime_install.log").c_str(),
-                              GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                              0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-  if (file == INVALID_HANDLE_VALUE) return std::string();
-  const DWORD size = ::GetFileSize(file, 0);
-  const DWORD offset = size > 8192 ? size - 8192 : 0;
-  std::vector<char> buffer(8193, 0);
-  if (offset) ::SetFilePointer(file, offset, 0, FILE_BEGIN);
-  DWORD read = 0;
-  ::ReadFile(file, &buffer[0], 8192, &read, 0);
-  ::CloseHandle(file);
-  buffer[read] = 0;
-  std::string tail(buffer.data(), read);
-  std::string last;
-  std::size_t start = 0;
-  while (start < tail.size()) {
-    const std::size_t end = tail.find('\n', start);
-    std::string line = tail.substr(start, end == std::string::npos
-                                            ? std::string::npos : end - start);
-    while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
-      line.pop_back();
-    if (line.find("verify framework=") != std::string::npos) {
-      if (line.size() > 100) line.resize(100);
-      last = line;
-    }
-    if (end == std::string::npos) break;
-    start = end + 1;
+bool ParsePackageFullName(const std::wstring& full_name, CeaPkgVersion* ver,
+                          std::wstring* arch) {
+  // Format: <Name>_<major>.<minor>.<build>.<revision>_<arch>__<publisherId>
+  const std::size_t first = full_name.find(L'_');
+  if (first == std::wstring::npos) return false;
+  const std::size_t second = full_name.find(L'_', first + 1);
+  if (second == std::wstring::npos) return false;
+  const std::size_t third = full_name.find(L'_', second + 1);
+  if (third == std::wstring::npos) return false;
+  const std::wstring ver_str = full_name.substr(first + 1, second - first - 1);
+  unsigned int a = 0, b = 0, c = 0, d = 0;
+  if (::swscanf(ver_str.c_str(), L"%u.%u.%u.%u", &a, &b, &c, &d) != 4) {
+    return false;
   }
-  return last;
+  if (ver) *ver = CeaPkgVersion(a, b, c, d);
+  if (arch) *arch = full_name.substr(second + 1, third - second - 1);
+  return true;
+}
+
+int CountMatchingPackages(const wchar_t* family_name, bool check_min_ver,
+                          const CeaPkgVersion& min_ver,
+                          const wchar_t* required_arch) {
+  typedef LONG(WINAPI* FnGetPackagesByPackageFamily)(
+      LPCWSTR, UINT32*, PWSTR*, UINT32*, WCHAR*);
+  cea::DynamicLibrary kernel32;
+  if (!kernel32.Open("kernel32.dll")) return 0;
+  FnGetPackagesByPackageFamily fn =
+      kernel32.ProcAs<FnGetPackagesByPackageFamily>(
+          "GetPackagesByPackageFamily");
+  if (!fn) return 0;
+  UINT32 count = 0;
+  UINT32 buf_len = 0;
+  LONG rc = fn(family_name, &count, 0, &buf_len, 0);
+  if (rc != ERROR_INSUFFICIENT_BUFFER || count == 0 || buf_len == 0) return 0;
+  std::vector<PWSTR> names(count, 0);
+  std::vector<WCHAR> buffer(buf_len, 0);
+  rc = fn(family_name, &count, &names[0], &buf_len, &buffer[0]);
+  if (rc != ERROR_SUCCESS) return 0;
+  int matched = 0;
+  for (UINT32 i = 0; i < count; ++i) {
+    if (!names[i]) continue;
+    CeaPkgVersion ver(0, 0, 0, 0);
+    std::wstring arch;
+    if (!ParsePackageFullName(names[i], &ver, &arch)) continue;
+    if (required_arch && ::_wcsicmp(arch.c_str(), required_arch) != 0) continue;
+    if (check_min_ver && !VersionAtLeast(ver, min_ver)) continue;
+    ++matched;
+  }
+  return matched;
 }
 
 bool VerifyRuntimeInstalled(RuntimeError* error) {
-  bool exited = false;
-  DWORD code = 1;
-  const bool ok = RunHiddenProcess(PowerShellHost(), RuntimeVerifyParameters(),
-                                   60000, &exited, &code);
-  LaunchLog("runtime package verification ok=" + std::to_string(ok ? 1 : 0) +
-            " code=" + std::to_string(static_cast<unsigned long>(code)));
+  const int fw = CountMatchingPackages(
+      L"Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe", true,
+      CeaPkgVersion(2, 7, 2, 0), L"x64");
+  const int mn = CountMatchingPackages(
+      L"MicrosoftCorporationII.WinAppRuntime.Main.2_8wekyb3d8bbwe", true,
+      CeaPkgVersion(2, 7, 2, 0), 0);
+  const int sg = CountMatchingPackages(
+      L"MicrosoftCorporationII.WinAppRuntime.Singleton_8wekyb3d8bbwe", true,
+      CeaPkgVersion(8002, 7, 2, 0), 0);
+  const int dl = CountMatchingPackages(
+      L"Microsoft.WinAppRuntime.DDLM.2.7.2.0-x6_8wekyb3d8bbwe", false,
+      CeaPkgVersion(0, 0, 0, 0), 0);
+  char summary[128] = {0};
+  std::snprintf(summary, sizeof(summary),
+                "verify framework=%d main=%d singleton=%d ddlm=%d",
+                fw, mn, sg, dl);
+  const bool ok = (fw > 0 && mn > 0 && sg > 0 && dl > 0);
+  LaunchLog(std::string("runtime package verification ok=") +
+            (ok ? "1 " : "0 ") + summary);
   if (ok) return true;
   error->kind = kRuntimeErrorVerify;
-  error->code = code;
-  error->detail = LastVerifySummary();
+  error->code = 1;
+  error->detail = summary;
   return false;
 }
 
-/*
- CREATE_NO_WINDOW + STARTF_USESHOWWINDOW/SW_HIDE keeps PowerShell (and the
- runtime installer) completely invisible: no cmd window, no flash, no UAC.
-*/
-bool RunHiddenProcess(const std::wstring& exe, const std::wstring& params,
-                      DWORD timeout_ms, bool* exited, DWORD* exit_code = 0) {
+bool RunInstallerProcess(const std::wstring& exe, const std::wstring& params,
+                         DWORD timeout_ms, bool* exited, DWORD* exit_code = 0) {
   *exited = false;
   if (exit_code) *exit_code = 1;
   std::wstring cmd = L"\"" + exe + L"\"";
@@ -372,8 +328,6 @@ bool RunHiddenProcess(const std::wstring& exe, const std::wstring& params,
   ZeroMemory(&si, sizeof(si));
   ZeroMemory(&pi, sizeof(pi));
   si.cb = sizeof(si);
-  si.dwFlags = STARTF_USESHOWWINDOW;
-  si.wShowWindow = SW_HIDE;
   if (!::CreateProcessW(exe.c_str(), &writable[0], 0, 0, FALSE,
                         CREATE_NO_WINDOW, 0, 0, &si, &pi)) return false;
   AttachChild(pi.hProcess);
@@ -405,8 +359,9 @@ std::wstring TempFilePath(const wchar_t* name) {
 const wchar_t kInstallProgressFile[] = L"CEA_runtime_progress.txt";
 
 /*
- The bundled MSIX script writes "done/total" after every Add-AppxPackage.
- The UI thread polls this small file so the install bar shows real steps.
+ Optional "done/total" progress file polled by the UI thread. The official
+ Microsoft installer does not write it, so the install bar stays indeterminate
+ until package verification completes; 100% is reserved for real success.
 */
 int ReadInstallProgress() {
   const std::wstring path = TempFilePath(kInstallProgressFile);
@@ -502,7 +457,7 @@ class DownloadProgressCallback : public IBindStatusCallback {
 
 /*
  Official Microsoft download for Windows App SDK 2.7.2 (the version the
- bundled MSIX packages and the bootstrapper come from). URLDownloadToFileW
+ Modern bootstrapper targets). URLDownloadToFileW
  lives in urlmon.dll since IE5, so even the Win2000 launcher can resolve it.
 */
 const wchar_t kOfficialRuntimeInstallerUrl[] =
@@ -544,48 +499,14 @@ bool DownloadOfficialInstaller(std::wstring* path, HWND window,
   return false;
 }
 
-bool RunRuntimeInstall(const std::wstring& runtime_dir, HWND window,
-                       RuntimeError* error) {
-  if (!FileExists(runtime_dir + L"\\win10-x64\\Microsoft.WindowsAppRuntime.2.msix"))
-    return false;
-  PostProgress(window, kProgressDownload, 100);  // bundled: nothing to fetch
-  ::DeleteFileW(TempFilePath(kInstallProgressFile).c_str());
-  PostProgress(window, kProgressInstall, -1);
-  bool exited = false;
-  DWORD code = 0;
-  const bool ok = RunHiddenProcess(PowerShellHost(),
-      RuntimeInstallParameters(runtime_dir), 180000, &exited, &code);
-  if (!ok) {
-    error->kind = kRuntimeErrorInstall;
-    error->code = code;
-    return false;
-  }
-  PostProgress(window, kProgressInstall, 95);
-  if (!VerifyRuntimeInstalled(error)) return false;
-  PostProgress(window, kProgressInstall, 100);
-  error->kind = kRuntimeErrorNone;
-  error->code = 0;
-  return true;
-}
-
 /*
- Bundled runtime folder wins; a "lite" bundle without runtime/ downloads
- Microsoft's silent installer and installs it automatically.
+ The release bundle no longer carries MSIX packages: always fetch Microsoft's
+ official Windows App Runtime installer and use its documented --quiet mode.
+ This is the deployment path the Windows App SDK docs recommend for unpackaged
+ apps, and it keeps every downloaded binary Authenticode-signed by Microsoft.
 */
-bool InstallRuntimeFiles(const std::wstring& runtime_dir, HWND window,
-                         RuntimeError* error) {
+bool InstallRuntimeFiles(HWND window, RuntimeError* error) {
   ::DeleteFileW(TempFilePath(kInstallProgressFile).c_str());
-  const bool bundled = FileExists(
-      runtime_dir + L"\\win10-x64\\Microsoft.WindowsAppRuntime.2.msix");
-  if (bundled) {
-    LaunchLog("install runtime from bundled MSIX");
-    if (RunRuntimeInstall(runtime_dir, window, error)) {
-      error->kind = kRuntimeErrorNone;
-      error->code = 0;
-      return true;
-    }
-    LaunchLog("bundled MSIX install failed; trying official installer");
-  }
   std::wstring installer;
   if (!DownloadOfficialInstaller(&installer, window, error)) {
     LaunchLog("official runtime installer download failed");
@@ -595,8 +516,8 @@ bool InstallRuntimeFiles(const std::wstring& runtime_dir, HWND window,
   bool exited = false;
   DWORD code = 0;
   LaunchLog("install runtime with --quiet");
-  const bool ok = RunHiddenProcess(installer, L"--quiet", 600000,
-                                   &exited, &code);
+  const bool ok = RunInstallerProcess(installer, L"--quiet", 600000,
+                                      &exited, &code);
   if (!ok) {
     error->kind = kRuntimeErrorInstall;
     error->code = code;
@@ -754,7 +675,6 @@ HWND CreateProgressWindow() {
 }
 
 struct InstallJob {
-  std::wstring runtime_dir;
   bool result;
   HWND window;
   RuntimeError error;
@@ -762,14 +682,12 @@ struct InstallJob {
 
 DWORD WINAPI InstallWorker(LPVOID param) {
   InstallJob* job = reinterpret_cast<InstallJob*>(param);
-  job->result = InstallRuntimeFiles(job->runtime_dir, job->window,
-                                    &job->error);
+  job->result = InstallRuntimeFiles(job->window, &job->error);
   ::PostMessageW(job->window, kMsgInstallDone, 0, 0);
   return 0;
 }
 
-bool InstallRuntimeWithProgress(const std::wstring& runtime_dir,
-                                const std::wstring& caption,
+bool InstallRuntimeWithProgress(const std::wstring& caption,
                                 const std::wstring& download_text,
                                 const std::wstring& install_text,
                                 RuntimeError* error) {
@@ -783,15 +701,14 @@ bool InstallRuntimeWithProgress(const std::wstring& runtime_dir,
   if (!window) {
     g_progress = nullptr;
     if (state.font) ::DeleteObject(state.font);
-    return InstallRuntimeFiles(runtime_dir, 0, error);
+    return InstallRuntimeFiles(0, error);
   }
   InstallJob job;
-  job.runtime_dir = runtime_dir;
   job.result = false;
   job.window = window;
   HANDLE thread = ::CreateThread(0, 0, InstallWorker, &job, 0, 0);
   if (!thread) {
-    job.result = InstallRuntimeFiles(runtime_dir, 0, error);
+    job.result = InstallRuntimeFiles(0, error);
   } else {
     MSG msg;
     while (::GetMessageW(&msg, 0, 0, 0) > 0) {
@@ -1053,7 +970,6 @@ bool IsBootstrapRuntimeFailure(unsigned long code) {
  activation, an installed runtime and a hidden-to-tray window never warn.
 */
 int LaunchModernResilient(const std::wstring& exe,
-                           const std::wstring& runtime_dir,
                            const std::wstring& legacy_exe,
                            const std::string& config_path) {
   if (AnyModernWindow() || ModernInstanceAlive()) {
@@ -1091,13 +1007,11 @@ int LaunchModernResilient(const std::wstring& exe,
   } else if (PromptRuntimeInstall(config_path)) {
     /*
      The OS qualifies for Modern and only the runtime is missing. Ask once,
-     then install with a progress window: bundled MSIX if present, otherwise
-     Microsoft's official silent installer downloaded on demand.
+     then install Microsoft's official silent installer with a progress window.
     */
     static const wchar_t kProgressFallback[] = L"Installing Windows Runtime.";
     RuntimeError error;
     const bool installed = InstallRuntimeWithProgress(
-        runtime_dir,
         LocalizedMessage(config_path, cea::keys::kMsgRuntimeInstallProgress,
                          kProgressFallback),
         LocalizedMessage(config_path, cea::keys::kMsgRuntimeInstallDownload,
@@ -1154,6 +1068,7 @@ int LaunchFrontEnd(const std::wstring& exe) {
   ::CloseHandle(pi.hProcess);
   return static_cast<int>(code);
 }
+#endif  // !defined(CEA_RELIVE_DIRECT) && !defined(CEA_WIN32_DIRECT)
 
 int RunWin32(const cea::AppPaths& paths, const cea::OsVersion& version,
              int argc, char** argv) {
@@ -1208,9 +1123,59 @@ int RunWin32(const cea::AppPaths& paths, const cea::OsVersion& version,
   return app.Run();
 }
 
+/*
+ Generated UAC samples are copies of this launcher whose PE OptionalHeader
+ carries cea::kUacSampleStamp. Recognising the image (instead of a
+ --cea-uac-sample flag) lets the consent UI show no parameters by default.
+*/
+bool HasUacSampleStamp() {
+  wchar_t path[MAX_PATH] = {0};
+  const DWORD length = ::GetModuleFileNameW(0, path, MAX_PATH);
+  if (!length || length >= MAX_PATH) return false;
+  HANDLE file = ::CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  unsigned char head[512] = {0};
+  DWORD read = 0;
+  ::ReadFile(file, head, sizeof(head), &read, 0);
+  ::CloseHandle(file);
+  if (read < 0x100 || head[0] != 'M' || head[1] != 'Z') return false;
+  const DWORD pe = static_cast<DWORD>(head[0x3c]) |
+                   (static_cast<DWORD>(head[0x3d]) << 8) |
+                   (static_cast<DWORD>(head[0x3e]) << 16) |
+                   (static_cast<DWORD>(head[0x3f]) << 24);
+  if (pe + 24 + 56 > read || head[pe] != 'P' || head[pe + 1] != 'E' ||
+      head[pe + 2] || head[pe + 3]) return false;
+  const std::size_t off = pe + 24 + 52;  // Win32VersionValue (PE32/PE32+)
+  const DWORD stamp = static_cast<DWORD>(head[off]) |
+                      (static_cast<DWORD>(head[off + 1]) << 8) |
+                      (static_cast<DWORD>(head[off + 2]) << 16) |
+                      (static_cast<DWORD>(head[off + 3]) << 24);
+  return stamp == cea::kUacSampleStamp;
 }
 
-int main(int argc, char** argv) {
+int HexNibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+std::string HexDecode(const std::string& text) {
+  std::string out;
+  if (text.size() % 2) return out;
+  for (std::size_t i = 0; i < text.size(); i += 2) {
+    const int hi = HexNibble(text[i]);
+    const int lo = HexNibble(text[i + 1]);
+    if (hi < 0 || lo < 0) return std::string();
+    out.push_back(static_cast<char>((hi << 4) | lo));
+  }
+  return out;
+}
+
+}
+
+int RunEntry(int argc, char** argv) {
   cea::InstallCrashHandler();
   /*
    One-shot helper flags are handled before any job or path setup: these
@@ -1218,31 +1183,45 @@ int main(int argc, char** argv) {
    A generated UAC sample is a copy of this launcher. The loader has already
    shown the consent prompt; starting another front end only causes crashes.
   */
+  if (HasUacSampleStamp()) {
+    CloseChildJob();
+    return 0;
+  }
+  const char kConsent[] = "--cea-uac-consent=";
+  const char kArgs[] = "--cea-uac-args=";
+  std::string consent_target;
+  std::wstring consent_args;
   for (int i = 1; i < argc; ++i) {
     if (!argv[i]) continue;
     const std::string arg(argv[i]);
+    // Kept for samples produced by older CEA builds.
     if (arg.find("--cea-uac-sample") == 0) {
       CloseChildJob();
       return 0;
     }
-    const char kConsent[] = "--cea-uac-consent=";
-    const std::size_t prefix = sizeof(kConsent) - 1;
-    if (arg.compare(0, prefix, kConsent) == 0) {
-      const std::wstring target = cea::Utf8ToWide(arg.substr(prefix));
-      SHELLEXECUTEINFOW info;
-      ZeroMemory(&info, sizeof(info));
-      info.cbSize = sizeof(info);
-      info.fMask = SEE_MASK_NOASYNC;
-      info.lpVerb = L"runas";
-      info.lpFile = target.c_str();
-      info.lpParameters = L"--cea-uac-sample=1";
-      info.nShow = SW_SHOWNORMAL;
-      const bool ok = ::ShellExecuteExW(&info) != FALSE;
-      cea::DiagLogf("CONSENT", "runas ok=%d err=%lu target=%s", ok ? 1 : 0,
-                    static_cast<unsigned long>(::GetLastError()),
-                    cea::WideToUtf8(target).c_str());
-      return ok ? 0 : 1;
+    if (arg.compare(0, sizeof(kArgs) - 1, kArgs) == 0) {
+      consent_args = cea::Utf8ToWide(
+          HexDecode(arg.substr(sizeof(kArgs) - 1)));
+      continue;
     }
+    if (arg.compare(0, sizeof(kConsent) - 1, kConsent) == 0)
+      consent_target = arg.substr(sizeof(kConsent) - 1);
+  }
+  if (!consent_target.empty()) {
+    const std::wstring target = cea::Utf8ToWide(consent_target);
+    SHELLEXECUTEINFOW info;
+    ZeroMemory(&info, sizeof(info));
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOASYNC;
+    info.lpVerb = L"runas";
+    info.lpFile = target.c_str();
+    info.lpParameters = consent_args.empty() ? 0 : consent_args.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    const bool ok = ::ShellExecuteExW(&info) != FALSE;
+    cea::DiagLogf("CONSENT", "runas ok=%d err=%lu target=%s args=%s",
+                  ok ? 1 : 0, static_cast<unsigned long>(::GetLastError()),
+                  consent_target.c_str(), cea::WideToUtf8(consent_args).c_str());
+    return ok ? 0 : 1;
   }
   InitChildJob();
   std::string diag;
@@ -1264,8 +1243,7 @@ int main(int argc, char** argv) {
     if (is64 && cea::caps::IsModernOs(version)) {
       const std::wstring exe = exe_dir + L"\\core\\modern\\modern.exe";
       if (FileExists(exe)) {
-        LaunchModernResilient(exe, exe_dir + L"\\runtime", legacy_exe,
-                             paths.config_path);
+        LaunchModernResilient(exe, legacy_exe, paths.config_path);
         CloseChildJob();
         return 0;
       }
@@ -1287,3 +1265,35 @@ int main(int argc, char** argv) {
 #endif
   return RunWin32(paths, version, argc, argv);
 }
+
+#if defined(_MSC_VER)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  int argc = 0;
+  LPWSTR* wargv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+  std::vector<std::string> storage;
+  std::vector<char*> argv;
+  if (wargv && argc > 0) {
+    storage.reserve(static_cast<std::size_t>(argc));
+    argv.reserve(static_cast<std::size_t>(argc) + 1);
+    for (int i = 0; i < argc; ++i) {
+      storage.push_back(cea::WideToUtf8(wargv[i] ? wargv[i] : L""));
+    }
+    ::LocalFree(wargv);
+    for (std::size_t i = 0; i < storage.size(); ++i) {
+      argv.push_back(&storage[i][0]);
+    }
+    argv.push_back(0);
+  } else {
+    if (wargv) ::LocalFree(wargv);
+    storage.push_back(std::string());
+    argv.push_back(&storage[0][0]);
+    argv.push_back(0);
+    argc = 1;
+  }
+  return RunEntry(argc, &argv[0]);
+}
+#else
+int main(int argc, char** argv) {
+  return RunEntry(argc, argv);
+}
+#endif

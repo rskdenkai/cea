@@ -11,6 +11,10 @@ struct UacSampleOptions {
   std::string icon_path;
   int icon_index;
   std::string file_name;
+  // Optional output folder for any sample (empty = temp CEA_UAC folder).
+  std::string output_dir;
+  // Command line shown by the consent UI; empty means no arguments at all.
+  std::string parameters;
   bool sign;
   bool launch;
   // Ask the real consent.exe for its red "program blocked" refusal.
@@ -30,6 +34,13 @@ struct UacSampleResult {
 
 // UAC consent UI exists from Vista onwards.
 bool IsUacSupported();
+
+/*
+ Generated samples carry this stamp in the PE OptionalHeader's reserved
+ Win32VersionValue field. The launcher checks the stamp instead of relying on
+ "--cea-uac-sample=1", so lpParameters can stay empty (no visible arguments).
+*/
+const unsigned int kUacSampleStamp = 0x43454155;  // "CEAU"
 
 bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result);
 

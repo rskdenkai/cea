@@ -122,7 +122,7 @@ bool StartFrontEnd(const Options& options) {
 
 }
 
-int main() {
+int RunHost() {
   const Options options = ParseCommandLine();
   if (!options.launched_by_cea || options.target.empty() ||
       ::GetFileAttributesW(options.target.c_str()) == INVALID_FILE_ATTRIBUTES ||
@@ -130,3 +130,13 @@ int main() {
   WaitForPredecessor(options.pid);
   return StartFrontEnd(options) ? 0 : 1;
 }
+
+#if defined(_MSC_VER)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  return RunHost();
+}
+#else
+int main() {
+  return RunHost();
+}
+#endif

@@ -53,9 +53,12 @@ function Initialize-Staging {
 function Promote-StagedRelease {
     param([switch]$Merge)
     if (-not $Merge) {
-        # Keep *.ini: config.ini holds user settings.
+        # Keep *.ini (user settings) and the local VT triage tool / report;
+        # neither is ever packaged into the archive.
         Get-ChildItem -Path $ReleaseRoot -File -Force |
-            Where-Object { $_.Extension -ne '.ini' } | ForEach-Object {
+            Where-Object { $_.Extension -ne '.ini' -and
+                           $_.Extension -ne '.py' -and
+                           $_.Name -ne 'report.txt' } | ForEach-Object {
                 $file = $_.FullName
                 try { Remove-Item -Path $file -Force }
                 catch {
@@ -236,28 +239,40 @@ function Build-Modern {
     }
 }
 
+# Relive / ReliveEX are MinGW-only and ship in their own archive. unicows.dll
+# must sit next to reliveex.exe for the Win9x MSLU loader.
+function Stage-ReliveDependencies {
+    # unicows.dll belongs to the experimental Win9x build only; the main
+    # archive carries relive.exe but never the MSLU payload.
+    $dep = Join-Path $RepoRoot "resources\dependency"
+    $dest = Join-Path $StageRoot "experimental\core"
+    $license = Join-Path $StageRoot "experimental"
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $mslu = Join-Path $dep "unicows.dll"
+    if (-not (Test-Path $mslu)) { throw "Missing dependency: $mslu" }
+    Copy-Item -Path $mslu -Destination $dest -Force
+    Copy-Item -Path (Join-Path $dep "mslu-license.txt") `
+              -Destination (Join-Path $license "MSLU_LICENSE.txt") -Force
+    Copy-Item -Path (Join-Path $dep "mslu-redist.txt") `
+              -Destination (Join-Path $license "MSLU_REDIST.txt") -Force
+}
+
 function Complete-StagedRelease {
     $required = @('CEA.exe',
-                  'core\relive.exe',
                   'core\legacy\legacy.exe',
                   'core\legacy\legacy_x86.exe',
                   'core\legacy\privilegehost.exe',
-                  'core\modern\modern.exe', 'core\modern\narrowhost.exe')
+                  'core\modern\modern.exe', 'core\modern\narrowhost.exe',
+                  'core\relive.exe', 'experimental\core\reliveex.exe')
     foreach ($name in $required) {
         if (-not (Test-Path (Join-Path $StageRoot $name))) {
             throw "Missing release artifact: $name"
         }
     }
 
-    # Only the x64 posix-toolchain binaries need libwinpthread-1.dll next to them.
-    $pthread = Join-Path $RepoRoot "resources\dependency\libwinpthread-1.dll"
-    if (-not (Test-Path $pthread)) { throw "Missing dependency: $pthread" }
-    Copy-Item -Path $pthread -Destination (Join-Path $StageRoot "core\legacy") -Force
-    Copy-Item -Path $pthread -Destination (Join-Path $StageRoot "core\modern") -Force
-
-    # modern.exe uses the MSVC CRT. Microsoft lists VCRedist as a prerequisite
-    # for the Windows App SDK, so carry the three DLLs locally: a clean Win10
-    # without the redist otherwise fails to load the front end before any UI.
+    # modern.exe and narrowhost.exe (Win10 1809+) use the MSVC dynamic CRT.
+    # Carry the three x64 VCRuntime DLLs locally in core\modern only;
+    # legacy.exe stays static (/MT) for Windows Vista / 7 compatibility.
     $vcSystem = Join-Path $env:SystemRoot "System32"
     foreach ($name in @("MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll")) {
         $source = Join-Path $vcSystem $name
@@ -277,29 +292,7 @@ function Complete-StagedRelease {
         }
     }
 
-    $msixDir = Join-Path $RepoRoot "resources\dependency\win10-x64"
-    if (-not (Test-Path $msixDir)) {
-        $msixDir = Join-Path $RepoRoot "modern\CEA_modern\packages\Microsoft.WindowsAppSDK.Runtime.2.7.2\tools\MSIX\win10-x64"
-    }
-    if (Test-Path $msixDir) {
-        $runtimeDir = Join-Path $StageRoot "runtime\win10-x64"
-        New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
-        Get-ChildItem -Path $msixDir -Filter "*.msix" -File | ForEach-Object {
-            Copy-Item -Path $_.FullName -Destination $runtimeDir -Force
-        }
-        $installer = Join-Path $StageRoot "runtime\install-runtime.cmd"
-        Set-Content -Path $installer -Encoding ASCII -Value @(
-            '@echo off',
-            'rem Windows App Runtime 2.7.2 (Redist 2.7) offline installer',
-            'net session >nul 2>&1',
-            'if %errorlevel% neq 0 (',
-            '  powershell.exe -NoProfile -Command "Start-Process ''%~f0'' -Verb RunAs"',
-            '  exit /b',
-            ')',
-            'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$u=''HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock''; if (-not (Test-Path $u)) { New-Item -Path $u -Force | Out-Null }; New-ItemProperty -Path $u -Name AllowAllTrustedApps -Value 1 -PropertyType DWord -Force | Out-Null; Get-ChildItem ''%~dp0win10-x64\*.msix'' | Sort-Object Name | ForEach-Object { Add-AppxPackage -Path $_.FullName; if ($_.Name -ne ''Microsoft.WindowsAppRuntime.2.msix'') { Add-AppxProvisionedPackage -Online -PackagePath $_.FullName -SkipLicense | Out-Null } }"',
-            'pause'
-        )
-    }
+    # No bundled MSIX: the launcher downloads Microsoft's official installer.
 }
 
 # resources/version.txt is the only version source; both chains embed it as RCDATA.
@@ -364,43 +357,23 @@ function New-ReleasePackages {
     param([string]$Version)
     $outDir = $ReleaseRoot
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-    $light = Join-Path $outDir ("CEA_{0}.zip" -f $Version)
-    $full = Join-Path $outDir ("CEA_{0}_runtime.zip" -f $Version)
-    Remove-Item -Path $full, $light -Force -ErrorAction SilentlyContinue
-    # Drop archives produced by the older naming scheme.
-    Get-ChildItem -Path $outDir -Filter "cea_*.zip" -File | Remove-Item -Force
+    $main = Join-Path $outDir ("CEA_{0}.zip" -f $Version)
+    # One archive only; drop older runtime / Relive / ReliveEX archives.
+    Get-ChildItem -Path $outDir -Filter "CEA_*.zip" -File | Remove-Item -Force
 
+    # CEA_x.xx.zip: universal x86 launcher + Modern, Legacy and Relive.
+    # experimental/ (Win9x MSLU payload), runtime MSIX and config.ini stay out.
     $items = @(Get-ChildItem -Path $ReleaseRoot -Force |
-               Where-Object { $_.Name -ne 'config.ini' -and $_.Name -ne 'lang' -and
-                              $_.Name -ne 'experimental' -and $_.Name -ne 'temp' -and
-                              $_.Extension -ne '.zip' } |
+               Where-Object { $_.Name -notin @('config.ini', 'lang',
+                                               'runtime', 'experimental', 'temp',
+                                               'report.txt') -and
+                              $_.Extension -notin @('.zip', '.py') } |
                ForEach-Object { $_.FullName })
-    Compress-Archive -Path $items -DestinationPath $full -CompressionLevel Optimal -Force
+    if ($items.Count -eq 0) { throw "No files to package into $main" }
+    Compress-Archive -Path $items -DestinationPath $main -CompressionLevel Optimal -Force
 
-    # Stage outside releases/ so the wildcard copy can never include itself.
-    $stage = Join-Path $RepoRoot "cmake-build-debug\release-stage"
-    Clear-CeaDirectory $stage
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    Copy-Item -Path $items -Destination $stage -Recurse -Force
-    $runtime = Join-Path $stage "runtime"
-    Clear-CeaDirectory $runtime
-    if (Test-Path $runtime) { Remove-Item -Path $runtime -Force }
-    $lang = Join-Path $stage "lang"
-    if (Test-Path $lang) { Remove-Item -Path $lang -Recurse -Force }
-    foreach ($zipFile in @(Get-ChildItem -Path $stage -Filter "*.zip" -File)) {
-        Remove-Item -Path $zipFile.FullName -Force
-    }
-    $config = Join-Path $stage "config.ini"
-    if (Test-Path $config) { Remove-Item -Path $config -Force }
-    $lightItems = @(Get-ChildItem -Path $stage -Force | ForEach-Object { $_.FullName })
-    Compress-Archive -Path $lightItems -DestinationPath $light -CompressionLevel Optimal -Force
-    Clear-CeaDirectory $stage
-    if (Test-Path $stage) { Remove-Item -Path $stage -Force }
-
-    foreach ($zip in @($full, $light)) {
-        $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
-        Write-Host ("==> Release archive: {0} ({1} MB)" -f (Split-Path -Leaf $zip), $size) -ForegroundColor Cyan
-    }
+    $size = [math]::Round((Get-Item $main).Length / 1MB, 1)
+    Write-Host ("==> Release archive: {0} ({1} MB)" -f (Split-Path -Leaf $main), $size) -ForegroundColor Cyan
 }
 
 # Re-scan avatars and credit lists on every build so appended entries get embedded.
@@ -425,51 +398,36 @@ if ($Target -eq "Final" -and $Config -ne "Release") {
     $Config = "Release"
 }
 
-$preset = if ($Config -eq "Release") { "clion-release" } else { "clion-debug" }
-$presetX86 = if ($Config -eq "Release") { "clion-x86-release" } else { "clion-x86-debug" }
-$buildDir = if ($Config -eq "Release") { "cmake-build-release" } else { "cmake-build-debug" }
+$suffix = if ($Config -eq "Release") { "release" } else { "debug" }
+# MSVC builds the Legacy/Modern front ends; i686 MinGW builds the Win2000~11
+# universal launcher plus the two Relive lines.
+$presetX64 = "msvc-x64-$suffix"
+$presetX86 = "msvc-x86-$suffix"
+$presetRelive = "clion-x86-$suffix"
 
 Initialize-Staging
 
 switch ($Target) {
     "Win32" {
         $cmake = Find-CMake
-        Build-CMakeTarget -CMakeExe $cmake -Preset $preset -CMakeTargetName "CEA_win32"
-        Enable-Mingw32Preset
-        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName "CEA"
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX64 -CMakeTargetName ""
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName ""
         Promote-StagedRelease -Merge
     }
     "Relive" {
         $cmake = Find-CMake
         Enable-Mingw32Preset
-        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName "CEA_relive"
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetRelive -CMakeTargetName "CEA_relive"
+        Stage-ReliveDependencies
         Promote-StagedRelease -Merge
     }
     "ReliveEX" {
-        # Experimental Win95-ME / NT4 line; never merged into the release archives.
+        # Experimental Win95-ME / NT4 line; local test artifact, never in the archive.
         $cmake = Find-CMake
         Enable-Mingw32Preset
-        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName "CEA_reliveex"
-        $dep = Join-Path $RepoRoot "resources\dependency"
-        $mslu = Join-Path $dep "unicows.dll"
-        if (-not (Test-Path $mslu)) { throw "Missing dependency: $mslu" }
-        $core = Join-Path $StageRoot "experimental\core"
-        New-Item -ItemType Directory -Force -Path $core | Out-Null
-        Copy-Item -Path $mslu -Destination $core -Force
-        Copy-Item -Path (Join-Path $dep "mslu-license.txt") `
-                  -Destination (Join-Path $StageRoot "experimental\MSLU_LICENSE.txt") -Force
-        Copy-Item -Path (Join-Path $dep "mslu-redist.txt") `
-                  -Destination (Join-Path $StageRoot "experimental\MSLU_REDIST.txt") -Force
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetRelive -CMakeTargetName "CEA_reliveex"
+        Stage-ReliveDependencies
         Promote-StagedRelease -Merge
-        # Standalone test archive; New-ReleasePackages excludes the experimental folder.
-        $exp = Join-Path $ReleaseRoot "experimental"
-        $expZip = Join-Path $ReleaseRoot ("CEA_{0}_ReliveEX.zip" -f $CeaVersion)
-        Compress-Archive -Path (Join-Path $exp "core"), `
-                               (Join-Path $exp "MSLU_LICENSE.txt"), `
-                               (Join-Path $exp "MSLU_REDIST.txt") `
-                         -DestinationPath $expZip -CompressionLevel Optimal -Force
-        Write-Host ("==> ReliveEX archive: {0} ({1} MB)" -f
-            (Split-Path -Leaf $expZip), [math]::Round((Get-Item $expZip).Length / 1MB, 1)) -ForegroundColor Cyan
     }
     "Modern" {
         Build-Modern
@@ -481,20 +439,24 @@ switch ($Target) {
     }
     "All" {
         $cmake = Find-CMake
-        Build-CMakeTarget -CMakeExe $cmake -Preset $preset -CMakeTargetName ""
-        Enable-Mingw32Preset
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX64 -CMakeTargetName ""
         Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName ""
+        Enable-Mingw32Preset
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetRelive -CMakeTargetName ""
         Build-Modern
+        Stage-ReliveDependencies
         Complete-StagedRelease
         Promote-StagedRelease
         New-ReleasePackages $CeaVersion
     }
     "Final" {
         $cmake = Find-CMake
-        Build-CMakeTarget -CMakeExe $cmake -Preset $preset -CMakeTargetName ""
-        Enable-Mingw32Preset
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetX64 -CMakeTargetName ""
         Build-CMakeTarget -CMakeExe $cmake -Preset $presetX86 -CMakeTargetName ""
+        Enable-Mingw32Preset
+        Build-CMakeTarget -CMakeExe $cmake -Preset $presetRelive -CMakeTargetName ""
         Build-Modern
+        Stage-ReliveDependencies
         Complete-StagedRelease
         Promote-StagedRelease
         New-ReleasePackages $CeaVersion

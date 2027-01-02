@@ -240,6 +240,22 @@ bool ExportLocaleFile(const std::string& root, const std::string& code,
     if (!ReadEmbeddedTextByName(code + ".json", &source)) source = english;
     if (!FillLocaleFromEnglish(source, english, &text, error)) return false;
   }
+  /* Translator notes live in their own note.txt asset so the shipped locale
+     files stay pure JSON. Only the exported copy gets a block-comment header;
+     LocaleTable::SkipSpace already skips such headers before the object. */
+  std::string note;
+  if (ReadEmbeddedTextByName("note.txt", &note)) {
+    if (note.size() >= 3 &&
+        static_cast<unsigned char>(note[0]) == 0xEF &&
+        static_cast<unsigned char>(note[1]) == 0xBB &&
+        static_cast<unsigned char>(note[2]) == 0xBF) {
+      note.erase(0, 3);
+    }
+    const std::string::size_type end = note.find_last_not_of(" \t\r\n");
+    if (end == std::string::npos) note.clear();
+    else note.erase(end + 1);
+    if (!note.empty()) text = "/*\n" + note + "\n*/\n" + text;
+  }
   return WriteTextFile(target, text, error);
 }
 

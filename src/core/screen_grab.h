@@ -26,6 +26,12 @@ bool GrabBitmapToRgba(HDC dc, HBITMAP bitmap, const void* dib_bits, int width,
 bool GrabRectToRgba(HDC dc, int left, int top, int width, int height,
                     bool capture_blt, RgbaImage* out);
 
+// Waits until the compositor has presented pending window changes. Only needed
+// on Vista/7 with Aero: a display-DC BitBlt there can read the previous frame,
+// which makes two matte exposures identical. Returns true if DWM was flushed;
+// older systems and other Windows versions just get GdiFlush().
+bool SyncComposition();
+
 }
 
 #endif

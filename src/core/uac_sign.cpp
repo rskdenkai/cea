@@ -437,6 +437,11 @@ bool PatchResources(const std::wstring& path, const std::wstring& description,
   const WORD opt_size = ReadU16(bytes, pe + 20);
   const std::size_t opt = pe + 24;
   const WORD magic = ReadU16(bytes, opt);
+  /* Win32VersionValue is a reserved, loader-ignored DWORD at the same offset
+     in PE32 and PE32+. Stamping it lets the sample copy of CEA.exe recognise
+     itself without a command-line flag that consent.exe would display. */
+  if (opt + 56 > bytes.size()) return false;
+  WriteU32(bytes, opt + 52, kUacSampleStamp);
   const std::size_t dir_table = opt + (magic == 0x20b ? 112 : 96);
   const DWORD rsrc_rva = ReadU32(bytes, dir_table + 16);
   const std::size_t table = opt + opt_size;
@@ -502,23 +507,14 @@ bool IsWin8Family() {
 }
 
 /*
- Older builds briefly enabled "User Account Control: Only elevate executables
- that are signed and validated" (ValidateAdminCodeSignatures) to obtain the
- red consent dialog. That path is unusable: a self-signed/distrusted sample
- fails the PKI chain check in AppInfo before consent.exe is started, and
- ShellExecuteEx only shows "A referral was returned from the server".
- The red dialog is produced by TRUST_E_EXPLICIT_DISTRUST instead, i.e. by the
- Disallowed certificate stores. These helpers now exist solely to restore a
- policy change left behind by a crash of such an older build; no value other
- than our private backup is ever touched, and the notification slider
- (ConsentPromptBehaviorAdmin / EnableLUA) is never modified.
+ Read-only check for "User Account Control: Only elevate executables that are
+ signed and validated" (ValidateAdminCodeSignatures). CEA never modifies UAC
+ system policies; the red consent dialog is produced via TRUST_E_EXPLICIT_DISTRUST
+ in the Disallowed certificate store.
 */
 const wchar_t kSystemPolicyKey[] =
     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
 const wchar_t kValidateSignatures[] = L"ValidateAdminCodeSignatures";
-const wchar_t kValidateSignaturesBackup[] =
-    L"CEA_UAC_SavedValidateAdminCodeSignatures";
-const DWORD kPolicyValueAbsent = 0xFFFFFFFF;
 
 bool ReadSystemPolicyValue(const wchar_t* name, DWORD* value) {
   HKEY key = 0;
@@ -532,38 +528,6 @@ bool ReadSystemPolicyValue(const wchar_t* name, DWORD* value) {
       size != sizeof(data)) return false;
   *value = data;
   return true;
-}
-
-bool WriteSystemPolicyValue(const wchar_t* name, DWORD value) {
-  HKEY key = 0;
-  if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSystemPolicyKey, 0,
-                      KEY_SET_VALUE, &key) != ERROR_SUCCESS) return false;
-  const LONG status = ::RegSetValueExW(key, name, 0, REG_DWORD,
-      reinterpret_cast<const BYTE*>(&value), sizeof(value));
-  ::RegCloseKey(key);
-  return status == ERROR_SUCCESS;
-}
-
-bool DeleteSystemPolicyValue(const wchar_t* name) {
-  HKEY key = 0;
-  if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSystemPolicyKey, 0,
-                      KEY_SET_VALUE, &key) != ERROR_SUCCESS) return false;
-  const LONG status = ::RegDeleteValueW(key, name);
-  ::RegCloseKey(key);
-  return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
-}
-
-void RestoreUacPolicyIfPending() {
-  DWORD saved = 0;
-  if (!ReadSystemPolicyValue(kValidateSignaturesBackup, &saved)) return;
-  if (saved == kPolicyValueAbsent) {
-    if (!DeleteSystemPolicyValue(kValidateSignatures)) return;
-  } else if (!WriteSystemPolicyValue(kValidateSignatures, saved)) {
-    return;
-  }
-  DeleteSystemPolicyValue(kValidateSignaturesBackup);
-  DiagLogf("UAC", "policy: restored saved=%lu",
-           static_cast<unsigned long>(saved));
 }
 
 struct CeaProcessEntryW {
@@ -626,6 +590,7 @@ bool WaitForConsentVisible() {
 
 struct UacSampleLaunch {
   std::wstring path;
+  std::wstring parameters;
   bool use_verb;
   bool blocked_prompt;
 };
@@ -701,7 +666,23 @@ bool StartWithMediumToken(HANDLE token, const std::wstring& file,
   return ok != FALSE;
 }
 
-bool LaunchUnelevatedSample(const std::wstring& path, HANDLE* helper) {
+/* The medium-integrity helper is another CEA.exe instance, so its command
+   line has to carry the user's parameters without quoting surprises. Hex over
+   UTF-8 keeps spaces, quotes and CJK text intact across CreateProcessWithTokenW. */
+std::wstring HexEncode(const std::string& bytes) {
+  static const wchar_t digits[] = L"0123456789ABCDEF";
+  std::wstring out;
+  out.reserve(bytes.size() * 2);
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(bytes[i]);
+    out.push_back(digits[c >> 4]);
+    out.push_back(digits[c & 0x0f]);
+  }
+  return out;
+}
+
+bool LaunchUnelevatedSample(const std::wstring& path,
+                            const std::wstring& parameters, HANDLE* helper) {
   const std::wstring launcher = FindTemplate();
   DiagLogf("CONSENT", "helper launcher=%s target=%s",
            WideToUtf8(launcher).c_str(), WideToUtf8(path).c_str());
@@ -711,7 +692,9 @@ bool LaunchUnelevatedSample(const std::wstring& path, HANDLE* helper) {
     DiagLogf("CONSENT", "medium token unavailable");
     return false;
   }
-  const std::wstring args = L"--cea-uac-consent=\"" + path + L"\"";
+  std::wstring args = L"--cea-uac-consent=\"" + path + L"\"";
+  if (!parameters.empty())
+    args += L" --cea-uac-args=" + HexEncode(WideToUtf8(parameters));
   const bool ok = StartWithMediumToken(token, launcher, args, helper);
   const DWORD error = ::GetLastError();
   ::CloseHandle(token);
@@ -736,7 +719,8 @@ DWORD WINAPI UacSampleLaunchThread(void* raw) {
            WideToUtf8(launch->path).c_str());
   bool started = false;
   HANDLE helper = 0;
-  if (elevated) started = LaunchUnelevatedSample(launch->path, &helper);
+  if (elevated)
+    started = LaunchUnelevatedSample(launch->path, launch->parameters, &helper);
   if (!started) {
     SHELLEXECUTEINFOW info;
     ZeroMemory(&info, sizeof(info));
@@ -745,7 +729,9 @@ DWORD WINAPI UacSampleLaunchThread(void* raw) {
     info.fMask = SEE_MASK_NOASYNC;
     if (launch->use_verb) info.lpVerb = L"runas";
     info.lpFile = launch->path.c_str();
-    info.lpParameters = L"--cea-uac-sample=1";
+    // Empty by default: the consent UI then shows only the program location.
+    info.lpParameters = launch->parameters.empty()
+        ? 0 : launch->parameters.c_str();
     info.nShow = SW_SHOWNORMAL;
     started = ::ShellExecuteExW(&info) != FALSE;
     DiagLogf("UAC", "direct ShellExecuteExW ok=%d err=%lu",
@@ -1311,8 +1297,6 @@ DWORD WINAPI UacCertPrepareThread(void*) {
 }
 
 void PrepareUacCertificate() {
-  // Recover a policy change left behind by a crash during a blocked prompt.
-  RestoreUacPolicyIfPending();
   if (!IsUacSupported() || !IsCeaElevated()) return;
   HANDLE thread = ::CreateThread(0, 0, UacCertPrepareThread, 0, 0, 0);
   if (thread) ::CloseHandle(thread);
@@ -1329,9 +1313,6 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
     result->error = "UAC requires Windows Vista or later";
     return false;
   }
-  /* Repair a ValidateAdminCodeSignatures change left by a crashed older
-     build; otherwise every elevation would fail with a referral error. */
-  RestoreUacPolicyIfPending();
   DWORD signing_policy = 0;
   if (ReadSystemPolicyValue(kValidateSignatures, &signing_policy) &&
       signing_policy == 1) {
@@ -1351,12 +1332,28 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
       ? std::wstring(L"Crazy Error Asseter") : Utf8ToWide(options.display_name);
   const std::wstring publisher = options.publisher.empty()
       ? std::wstring(L"rskdenkai") : Utf8ToWide(options.publisher);
-  const std::wstring dir = UacTempDir();
-  if (dir.empty()) { result->error = "temp folder unavailable"; return false; }
-  ::SHCreateDirectoryExW(0, dir.c_str(), 0);
-  const std::wstring dest = NextOutputPath(
-      dir, (blocked || !sign) ? Utf8ToWide(options.file_name)
-                              : std::wstring());
+  const std::wstring cert_dir = UacTempDir();
+  if (cert_dir.empty()) { result->error = "temp folder unavailable"; return false; }
+  std::wstring dir = cert_dir;
+  /* The output folder is available for every UAC variant; empty keeps the
+     generated sample inside the temp CEA_UAC folder CEA owns and cleans. */
+  if (!options.output_dir.empty()) {
+    const std::wstring custom_dir = Utf8ToWide(options.output_dir);
+    if (!custom_dir.empty()) dir = custom_dir;
+  }
+  ::SHCreateDirectoryExW(0, cert_dir.c_str(), 0);
+  if (dir != cert_dir) {
+    ::SHCreateDirectoryExW(0, dir.c_str(), 0);
+    const DWORD attr = ::GetFileAttributesW(dir.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+      result->error = "output folder unavailable";
+      return false;
+    }
+  }
+  /* A custom file name is available for every UAC variant. NextOutputPath
+     sanitises it and falls back to CEA_UAC_n.exe when left empty. */
+  const std::wstring dest = NextOutputPath(dir,
+                                           Utf8ToWide(options.file_name));
   if (dest.empty()) { result->error = "no free output name"; return false; }
   const std::wstring templ = FindTemplate();
   DiagLogf("UAC", "generate: dir=%s dest=%s template=%s",
@@ -1373,8 +1370,12 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
   StripSignature(dest);
   DiagLogf("UAC", "generate: patch resources patch_manifest=%d",
            win8_family ? 0 : 1);
-  const std::string icon_spec = MakeIconSpec(options.icon_path,
-                                               options.icon_index);
+  /* Only the signed variant paints a custom executable icon in consent.exe.
+     Unsigned and blocked prompts show the default program icon, so keep the
+     copied template's own icon instead of patching in a stale config value. */
+  const std::string icon_spec = options.sign
+      ? MakeIconSpec(options.icon_path, options.icon_index)
+      : std::string();
   if (!PatchResources(dest, description, publisher, icon_spec, !win8_family)) {
     DiagLogf("UAC", "generate: patch failed");
     ::DeleteFileW(dest.c_str());
@@ -1398,7 +1399,7 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
       result->error = WideToUtf8(err);
       return false;
     }
-    const std::wstring cer = Join(dir, L"CEA_UAC_cert.cer");
+    const std::wstring cer = Join(cert_dir, L"CEA_UAC_cert.cer");
     WriteCertFile(cer, ctx.cert);
     DiagLogf("UAC", "generate: certificate ready, signing");
     if (!SignWithCert(dest, &ctx, &err)) {
@@ -1445,12 +1446,12 @@ bool GenerateUacSample(const UacSampleOptions& options, UacSampleResult* result)
   result->exe_path = WideToUtf8(dest);
   DiagLogf("UAC", "generate: done %s", result->exe_path.c_str());
   if (!options.launch) {
-    RestoreUacPolicyIfPending();
     ::InterlockedExchange(&g_uac_prompt_active, 0);
     return true;
   }
   auto* launch = new UacSampleLaunch;
   launch->path = dest;
+  launch->parameters = Utf8ToWide(options.parameters);
   launch->use_verb = win8_family;
   launch->blocked_prompt = blocked;
   HANDLE thread = ::CreateThread(0, 0, UacSampleLaunchThread, launch, 0, 0);
